@@ -6,6 +6,7 @@ import {
   productKey, stockGroups, pathsInUse,
 } from './utils'
 import { parsePlaceCode, parseLocCode, fmtLocCode } from './qr'
+import { splitEntry } from './split'
 import { createDetector, pickCode, decodeFromFile, runAnalyze, ensureLookup, aiToPrefill, ensureRoom, ensureLocation, clearReorderFor, resizeCached, warmImage } from './shared'
 import Schnell from './Schnell'
 import Tasting from './Tasting'
@@ -261,7 +262,7 @@ function Main({ userId, onLogout }) {
     if (res.error) return
     const map = {}
     for (const m of res.data || []) {
-      if (m.notes === 'Öffnen rückgängig' || m.notes === 'Leer rückgängig') continue
+      if (m.notes === 'Öffnen rückgängig' || m.notes === 'Leer rückgängig' || String(m.notes || '').startsWith('Verschoben')) continue
       if (!map[m.bottle_id] || m.moved_at > map[m.bottle_id]) map[m.bottle_id] = m.moved_at
     }
     setLastIn(map)
@@ -708,6 +709,30 @@ function BottleList({ bottles, cats, rooms, locations, thumbs, lastIn = {}, plac
   const total = filtered.reduce((s, b) => s + (b.status === 'empty' ? 0 : b.quantity), 0)
   const roomLocs = locations.filter(l => l.room_id === roomId)
 
+  // Summenzeilen: bei einer Textsuche je Produkt, das in mehreren Einträgen vorkommt (z. B. in mehreren Kisten)
+  const sumRows = useMemo(() => {
+    if (!q.trim() || placeMode) return []
+    const rows = []
+    const seen = new Set()
+    for (const b of filtered) {
+      const key = productKey(b)
+      if (seen.has(key)) continue
+      seen.add(key)
+      const g = groups.get(key)
+      if (!g) continue
+      const live = g.entries.filter(e => e.status !== 'empty')
+      if (live.length < 2) continue
+      const places = new Set(live.map(e => `${e.room_id}|${e.location_id || ''}`)).size
+      rows.push({
+        key,
+        label: `${g.rep.brand} ${g.rep.name}${g.rep.size_ml ? ` ${g.rep.size_ml} ml` : ''}`,
+        text: `${g.closed} geschlossen${g.open > 0 ? `, ${g.open} offen` : ''} · ${places} ${places === 1 ? 'Ort' : 'Orte'}`,
+      })
+      if (rows.length >= 5) break
+    }
+    return rows
+  }, [filtered, groups, q, placeMode])
+
   function fail(error) {
     setMsg('Fehler: ' + error.message)
   }
@@ -1086,6 +1111,14 @@ function BottleList({ bottles, cats, rooms, locations, thumbs, lastIn = {}, plac
 
       {filtered.length === 0 && (
         <div className="empty">{bottles.length === 0 ? 'Noch keine Flaschen eingetragen.' : 'Keine Treffer für diese Filter.'}</div>
+      )}
+
+      {sumRows.length > 0 && (
+        <div className="sum-box">
+          {sumRows.map(r => (
+            <div key={r.key} className="sum-row"><b>{r.label}</b> · {r.text}</div>
+          ))}
+        </div>
       )}
 
       {filtered.slice(0, limit).map(b => {
@@ -1549,6 +1582,8 @@ function BottleForm({ userId, bottle, prefill, cats, rooms, locations, lookups, 
   const [scanOpen, setScanOpen] = useState(false)
   const [done, setDone] = useState(null)
   const [keepOld, setKeepOld] = useState(true)
+  const [split, setSplit] = useState({ n: 1, roomId: '', locId: '' })
+  const [splitBusy, setSplitBusy] = useState(false)
   const fRef = useRef(null)
 
   // Bilder: pro Platz entweder vorhandener Pfad, neue Datei oder entfernt
@@ -1866,6 +1901,24 @@ function BottleForm({ userId, bottle, prefill, cats, rooms, locations, lookups, 
     setBusy(false)
   }
 
+  const placeText = (roomId, locId) => [rooms.find(r => r.id === roomId)?.name, locations.find(l => l.id === locId)?.name].filter(Boolean).join(' › ') || 'ohne Ort'
+  async function doSplit() {
+    setError(''); setMsg(''); setSplitBusy(true)
+    try {
+      const n = Number(split.n)
+      const left = bottle.quantity - n
+      const toText = placeText(split.roomId, split.locId)
+      const res = await splitEntry(bottle, n, split.roomId, split.locId, bottles, { from: placeText(bottle.room_id, bottle.location_id), to: placeText(split.roomId, split.locId) })
+      await reload()
+      set('quantity', String(left))
+      setSplit({ n: 1, roomId: '', locId: '' })
+      setMsg(`${n} ${n === 1 ? 'Flasche' : 'Flaschen'} nach ${toText} verschoben${res.created ? ' (neuer Eintrag)' : ' (zum vorhandenen Eintrag dort addiert)'}. Hier bleiben ${left}.`)
+    } catch (e) {
+      setError(e.message || String(e))
+    }
+    setSplitBusy(false)
+  }
+
   async function remove() {
     setBusy(true)
     setError('')
@@ -2064,6 +2117,32 @@ function BottleForm({ userId, bottle, prefill, cats, rooms, locations, lookups, 
       <label className="check"><input type="checkbox" checked={f.is_collection} onChange={e => set('is_collection', e.target.checked)} /> Gehört zur Sammlung</label>
       <label className="check"><input type="checkbox" checked={f.is_sample} onChange={e => set('is_sample', e.target.checked)} /> Gratis-Muster (Sample)</label>
       {!edit && <label className="check"><input type="checkbox" checked={f.is_purchase} onChange={e => set('is_purchase', e.target.checked)} /> Neu gekauft (Wareneingang)</label>}
+
+      {edit && bottle.status === 'closed' && bottle.quantity >= 2 && (
+        <div className="split-box">
+          <h4>Einen Teil an einen anderen Ort legen</h4>
+          <p className="hint">Von den {bottle.quantity} Flaschen hier ({placeText(bottle.room_id, bottle.location_id)}) wandert ein Teil an einen anderen Ort. Gibt es dort schon einen Eintrag dieses Produkts, wird er erhöht, sonst entsteht ein neuer. Änderungen oben bitte vorher speichern.</p>
+          <div className="q-qty split-qty">
+            <span>Anzahl</span>
+            <button type="button" aria-label="Weniger" onClick={() => setSplit(sp => ({ ...sp, n: Math.max(1, Number(sp.n) - 1) }))}>−</button>
+            <b>{split.n}</b>
+            <button type="button" aria-label="Mehr" onClick={() => setSplit(sp => ({ ...sp, n: Math.min(bottle.quantity - 1, Number(sp.n) + 1) }))}>+</button>
+          </div>
+          <div className="two">
+            <select value={split.roomId} onChange={e => setSplit(sp => ({ ...sp, roomId: e.target.value, locId: '' }))}>
+              <option value="">– Zielraum –</option>
+              {rooms.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+            </select>
+            <select value={split.locId} disabled={!split.roomId} onChange={e => setSplit(sp => ({ ...sp, locId: e.target.value }))}>
+              <option value="">– ohne Ort –</option>
+              {locations.filter(l => l.room_id === split.roomId).map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+            </select>
+          </div>
+          <button type="button" className="scan-btn" disabled={splitBusy || !split.roomId} onClick={doSplit}>
+            {splitBusy ? 'Verschiebt…' : `${split.n} von ${bottle.quantity} nach ${split.roomId ? placeText(split.roomId, split.locId) : '…'} verschieben`}
+          </button>
+        </div>
+      )}
 
       <button className="save-btn" onClick={save} disabled={busy}>{busy ? 'Speichert…' : (edit ? 'Änderungen speichern' : 'Speichern')}</button>
 

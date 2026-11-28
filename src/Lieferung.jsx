@@ -46,6 +46,7 @@ export default function Lieferung({ bottles, cats, rooms, locations, lookups, re
   const mains = useMemo(() => cats.filter(c => !c.parent_id), [cats])
   const roomLocs = useMemo(() => locations.filter(l => l.room_id === roomId), [locations, roomId])
   const bottleById = useMemo(() => Object.fromEntries(bottles.map(b => [b.id, b])), [bottles])
+  const placeOf = b => [rooms.find(r => r.id === b.room_id)?.name, locations.find(l => l.id === b.location_id)?.name].filter(Boolean).join(' › ') || 'ohne Ort'
 
   // Rechnungsnummer schon gebucht? Prüft beim Bearbeiten von Beleg-Nr. und Lieferant (mit kurzer Verzögerung)
   useEffect(() => {
@@ -340,14 +341,15 @@ export default function Lieferung({ bottles, cats, rooms, locations, lookups, re
                           {cands.map(b => (
                             <option key={b.id} value={b.id}>
                               {b.status === 'empty'
-                                ? `„${b.brand} ${b.name}“ ${b.size_ml} ml (leer) wieder befüllen`
-                                : `Zu „${b.brand} ${b.name}“ ${b.size_ml} ml (${b.status === 'closed' ? 'geschlossen' : 'offen'}, ×${b.quantity}) addieren`}
+                                ? `„${b.brand} ${b.name}“ ${b.size_ml} ml (leer) wieder befüllen · ${placeOf(b)}`
+                                : `Zu „${b.brand} ${b.name}“ ${b.size_ml} ml (${b.status === 'closed' ? 'geschlossen' : 'offen'}, ×${b.quantity}) addieren · ${placeOf(b)}`}
                             </option>
                           ))}
                         </>
                       )
                     })()}
                   </select>
+                  {m && m.status === 'closed' && <div className="hint">Die Ware wird dem vorhandenen Eintrag in {placeOf(m)} dazugezählt und bleibt dort.</div>}
                   {it.mode === 'new' && (
                     <>
                       <select className={guess('main_category') || guess('sub_category') ? 'guess' : ''} value={it.catId} onChange={e => setItem(it.key, { catId: e.target.value })}>

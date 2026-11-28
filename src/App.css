@@ -533,3 +533,11 @@ a.shown-item { text-decoration: none; }
 .pb-nr { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 8px; background: #3a2810; color: #f0c96a; font-size: 12px; font-weight: 700; }
 .code-hit { width: 100%; text-align: left; padding: 11px 12px; border-radius: 10px; border: 1px solid #c8891a; background: #2a1a08; color: #f0e6d3; font-family: inherit; font-size: 13px; cursor: pointer; line-height: 1.4; }
 .code-hit b { color: #f0c96a; }
+
+/* U31: Summenzeilen und Teilen */
+.sum-box { border: 1px solid #c8891a; border-radius: 10px; background: #2a1a08; padding: 8px 12px; margin-bottom: 10px; display: flex; flex-direction: column; gap: 4px; }
+.sum-row { font-size: 13px; color: #f0e6d3; line-height: 1.4; }
+.sum-row b { color: #f0c96a; }
+.split-box { border: 1px dashed #c8891a; border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.split-box h4 { margin: 0; color: #f0c96a; font-size: 14px; }
+.split-qty { display: flex; align-items: center; gap: 12px; }

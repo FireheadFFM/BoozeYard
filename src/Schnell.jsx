@@ -56,20 +56,34 @@ const PARALLEL = 3
 let counter = 0
 const newId = () => `q${Date.now()}_${counter++}`
 
-// Passender Eintrag im Bestand: erst Barcode, dann Marke + Name (+ Größe)
-function findMatch(c, bottles) {
-  let cands = []
+// Alle Einträge im Bestand, die zu dieser Flasche passen (Barcode oder Marke + Name + Größe), an jedem Ort
+function candidatesFor(c, bottles) {
+  const found = []
   if (c.barcode) {
     const v = codeVariants(digitsOnly(c.barcode))
-    cands = bottles.filter(b => b.barcode && v.includes(digitsOnly(b.barcode)))
+    for (const b of bottles) if (b.barcode && v.includes(digitsOnly(b.barcode))) found.push(b)
   }
   const size = parseInt(c.size, 10)
-  if (!cands.length && c.brand && c.name) {
+  if (c.brand && c.name) {
     const key = normKey(c.brand + c.name)
-    cands = bottles.filter(b => normKey(b.brand + b.name) === key && (!size || !b.size_ml || b.size_ml === size))
+    for (const b of bottles) {
+      if (!found.includes(b) && normKey(b.brand + b.name) === key && (!size || !b.size_ml || b.size_ml === size)) found.push(b)
+    }
   }
+  return found
+}
+
+// Bester Treffer irgendwo im Bestand (nur für den Hinweis)
+function findMatch(c, bottles) {
   const rank = { closed: 0, open: 1, empty: 2 }
-  return cands.sort((a, b) => rank[a.status] - rank[b.status])[0] || null
+  return candidatesFor(c, bottles).sort((a, b) => rank[a.status] - rank[b.status])[0] || null
+}
+
+// Geschlossener Eintrag GENAU am Zielort. Nur dorthin darf addiert werden: Flaschen derselben Sorte
+// in verschiedenen Kisten bleiben getrennte Einträge.
+function findSame(c, bottles, roomId, locId) {
+  if (!roomId || roomId === '__new' || locId === '__new') return null
+  return candidatesFor(c, bottles).find(b => b.status === 'closed' && b.room_id === roomId && (b.location_id || '') === (locId || '')) || null
 }
 
 function missing(c) {
@@ -240,10 +254,8 @@ export default function Schnell({ userId, bottles, cats, rooms, locations, looku
       const g = key ? groups.find(x => x.key === key) : null
       if (g) { g.card.members.push(it); g.card.qty = String(g.card.members.reduce((n, m) => n + (preset.status === 'open' ? 1 : (m.qty || 1)), 0)) } else groups.push({ key, card: c })
     }
-    const locId = preset.locId === '__new' ? '' : preset.locId
     return groups.map(({ card }) => {
-      const m = findMatch(card, bottles)
-      if (m && m.status === 'closed' && card.bstatus === 'closed' && m.location_id === locId && (m.room_id === preset.roomId)) card.mode = 'add'
+      if (card.bstatus === 'closed' && findSame(card, bottles, preset.roomId, preset.locId)) card.mode = 'add'
       return card
     })
   }
@@ -407,8 +419,9 @@ export default function Schnell({ userId, bottles, cats, rooms, locations, looku
         try {
           const qtyParsed = parseInt(c.qty, 10)
           const qty = Number.isNaN(qtyParsed) ? 1 : Math.max(1, qtyParsed)
-          const target = c.mode === 'add' ? findMatch(c, bottles) : null
-          if (target && target.status === 'closed' && c.bstatus === 'closed') {
+          // Addiert wird nur zu einem geschlossenen Eintrag am selben Ort (Raum + Ort der Erfassung), sonst entsteht ein eigener Eintrag
+          const target = c.mode === 'add' && c.bstatus === 'closed' ? findSame(c, bottles, roomId, locationId) : null
+          if (target) {
             const { error: e1 } = await supabase.from('bottles').update({ quantity: target.quantity + qty }).eq('id', target.id)
             if (e1) throw e1
             await supabase.from('movements').insert({ bottle_id: target.id, type: 'adjustment', quantity: qty, notes: 'Erfassung' })
@@ -538,7 +551,9 @@ export default function Schnell({ userId, bottles, cats, rooms, locations, looku
 
         {cards.map(c => {
           const need = missing(c)
-          const m = findMatch(c, bottles)
+          const cands = candidatesFor(c, bottles)
+          const same = findSame(c, bottles, preset.roomId, preset.locId)
+          const placeOf = b => [rooms.find(r => r.id === b.room_id)?.name, locations.find(l => l.id === b.location_id)?.name].filter(Boolean).join(' › ') || 'ohne Ort'
           const mains = cats.filter(x => !x.parent_id)
           return (
             <div key={c.cid} className={'deliv-item' + (c.include ? '' : ' off')}>
@@ -591,13 +606,16 @@ export default function Schnell({ userId, bottles, cats, rooms, locations, looku
                   </div>
                   {c.bstatus === 'open' && <label className="fld"><span>Barcode</span><input inputMode="numeric" value={c.barcode} onChange={e => setCard(c.cid, { barcode: e.target.value })} /></label>}
 
-                  {m && (
+                  {cands.length > 0 && (
                     <>
-                      <div className="hint">Schon im Bestand: {m.brand} {m.name} {m.size_ml} ml · ×{m.quantity} ({STATUS[m.status].toLowerCase()})</div>
-                      {m.status === 'closed' && c.bstatus === 'closed' && (
+                      {cands.slice(0, 5).map(b => (
+                        <div key={b.id} className="hint">Schon im Bestand: {b.brand} {b.name} {b.size_ml} ml · ×{b.quantity} ({STATUS[b.status].toLowerCase()}) · {placeOf(b)}</div>
+                      ))}
+                      {!same && cands.some(b => b.status !== 'empty') && <div className="hint">Das liegt an einem anderen Ort. Für {place} wird ein eigener Eintrag angelegt, die Bestände bleiben getrennt.</div>}
+                      {same && c.bstatus === 'closed' && (
                         <select value={c.mode} onChange={e => setCard(c.cid, { mode: e.target.value })}>
                           <option value="new">Als neuen Eintrag anlegen</option>
-                          <option value="add">Zum vorhandenen Eintrag addieren</option>
+                          <option value="add">Zum vorhandenen Eintrag in {placeOf(same)} addieren</option>
                         </select>
                       )}
                     </>
