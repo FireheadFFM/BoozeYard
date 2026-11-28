@@ -131,12 +131,8 @@ export default function Lieferung({ bottles, cats, rooms, locations, lookups, re
 
   const setItem = (key, patch) => setItems(list => list.map(i => (i.key === key ? { ...i, ...patch } : i)))
 
-  function willCreate(it) {
-    if (it.mode === 'new') return true
-    const m = bottleById[it.matchId]
-    if (!m) return true
-    return m.status !== 'closed' && !bottles.some(b => b.status === 'closed' && sameProduct(b, m))
-  }
+  // Ware landet immer am gewählten Ort, deshalb braucht jede ausgewählte Position einen Ort
+  function willCreate() { return true }
 
   const included = items.filter(i => i.include)
   const needsPlace = included.some(willCreate)
@@ -182,29 +178,33 @@ export default function Lieferung({ bottles, cats, rooms, locations, lookups, re
         try {
           const m = it.mode === 'add' ? bottleById[it.matchId] : null
           let targetId = null
+          // Neue Ware landet immer am gewählten Ort: erst ein geschlossener Eintrag dort, dann ein leerer Eintrag des Produkts
+          // (wird wieder befüllt, Fotos und Daten bleiben), sonst ein neuer Eintrag mit Angaben und Fotos vom bekannten Produkt.
+          const atHere = b => b.room_id === useRoom && (b.location_id || '') === (useLoc || '')
           if (m) {
-            const closed = m.status === 'closed' ? m : bottles.find(b => b.status === 'closed' && sameProduct(b, m))
-            if (closed) {
+            const closedHere = bottles.find(b => b.status === 'closed' && sameProduct(b, m) && atHere(b))
+            if (closedHere) {
               const { error: e1 } = await supabase.from('bottles').update({
-                quantity: closed.quantity + qty, reorder: false,
+                quantity: closedHere.quantity + qty, reorder: false,
                 ...(p !== null ? { last_price: p } : {}), ...(it.sku ? { supplier_sku: it.sku } : {}),
-              }).eq('id', closed.id)
+              }).eq('id', closedHere.id)
               if (e1) throw e1
-              if (m.id !== closed.id && m.reorder) await supabase.from('bottles').update({ reorder: false }).eq('id', m.id)
-              targetId = closed.id
+              targetId = closedHere.id
               added++
             }
           }
-          // Leerer Eintrag, kein geschlossener Stapel: den leeren Eintrag wieder befüllen statt ein Duplikat anzulegen (Fotos und Daten bleiben)
-          if (!targetId && m && m.status === 'empty') {
-            const { error: e3 } = await supabase.from('bottles').update({
-              status: 'closed', quantity: qty, fill_percent: 100, reorder: false,
-              room_id: useRoom, location_id: useLoc || null,
-              ...(p !== null ? { last_price: p } : {}), ...(it.sku ? { supplier_sku: it.sku } : {}),
-            }).eq('id', m.id)
-            if (e3) throw e3
-            targetId = m.id
-            revived++
+          if (!targetId && m) {
+            const emptyE = m.status === 'empty' ? m : bottles.find(b => b.status === 'empty' && sameProduct(b, m))
+            if (emptyE) {
+              const { error: e3 } = await supabase.from('bottles').update({
+                status: 'closed', quantity: qty, fill_percent: 100, reorder: false,
+                room_id: useRoom, location_id: useLoc || null,
+                ...(p !== null ? { last_price: p } : {}), ...(it.sku ? { supplier_sku: it.sku } : {}),
+              }).eq('id', emptyE.id)
+              if (e3) throw e3
+              targetId = emptyE.id
+              revived++
+            }
           }
           if (!targetId) {
             const src = m || {}
@@ -219,12 +219,13 @@ export default function Lieferung({ bottles, cats, rooms, locations, lookups, re
               status: 'closed', quantity: qty, fill_percent: 100,
               barcode: src.barcode || it.ean || null, min_stock: m ? m.min_stock : null,
               last_price: p, supplier_sku: it.sku || null,
+              ...(m ? { image_front: m.image_front || null, image_back: m.image_back || null, image_side: m.image_side || null, image_thumb: m.image_thumb || null, is_us: !!m.is_us, is_collection: !!m.is_collection } : {}),
             }).select('id').single()
             if (e2) throw e2
             targetId = row.id
-            if (m && m.reorder) await supabase.from('bottles').update({ reorder: false }).eq('id', m.id)
             created++
           }
+          if (m) await supabase.from('bottles').update({ reorder: false }).eq('id', m.id).eq('reorder', true)
           await supabase.from('movements').insert({ bottle_id: targetId, type: 'purchase', quantity: qty, delivery_id: del.id })
           ok++
         } catch (e) {
@@ -342,14 +343,19 @@ export default function Lieferung({ bottles, cats, rooms, locations, lookups, re
                             <option key={b.id} value={b.id}>
                               {b.status === 'empty'
                                 ? `„${b.brand} ${b.name}“ ${b.size_ml} ml (leer) wieder befüllen · ${placeOf(b)}`
-                                : `Zu „${b.brand} ${b.name}“ ${b.size_ml} ml (${b.status === 'closed' ? 'geschlossen' : 'offen'}, ×${b.quantity}) addieren · ${placeOf(b)}`}
+                                : `Bekannt: „${b.brand} ${b.name}“ ${b.size_ml} ml (${b.status === 'closed' ? 'geschlossen' : 'offen'}, ×${b.quantity}) · ${placeOf(b)}`}
                             </option>
                           ))}
                         </>
                       )
                     })()}
                   </select>
-                  {m && m.status === 'closed' && <div className="hint">Die Ware wird dem vorhandenen Eintrag in {placeOf(m)} dazugezählt und bleibt dort.</div>}
+                  {m && m.status !== 'empty' && (() => {
+                    const here = bottles.find(b => b.status === 'closed' && sameProduct(b, m) && b.room_id === roomId && (b.location_id || '') === (locId || ''))
+                    return <div className="hint">{here
+                      ? `Die Ware wird dem vorhandenen Eintrag am gewählten Ort (${placeOf(here)}) dazugezählt.`
+                      : `Am gewählten Ort entsteht ein eigener Eintrag. Angaben und Fotos werden vom bekannten Produkt (${placeOf(m)}) übernommen, die Bestände bleiben getrennt.`}</div>
+                  })()}
                   {it.mode === 'new' && (
                     <>
                       <select className={guess('main_category') || guess('sub_category') ? 'guess' : ''} value={it.catId} onChange={e => setItem(it.key, { catId: e.target.value })}>

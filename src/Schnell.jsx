@@ -445,6 +445,7 @@ export default function Schnell({ userId, bottles, cats, rooms, locations, looku
           if (region) region = await lookup('region', region, country)
 
           const abvNum = c.abv === '' ? null : parseFloat(String(c.abv).replace(',', '.'))
+          const known = findMatch(c, bottles)   // bekanntes Produkt (egal wo): Stammdaten ergänzen, was die Erkennung nicht geliefert hat
           const row = {
             category_id: c.catId,
             room_id: roomId,
@@ -452,18 +453,19 @@ export default function Schnell({ userId, bottles, cats, rooms, locations, looku
             brand: c.brand.trim(),
             name: c.name.trim(),
             vintage: c.vintage.trim() || null,
-            abv: Number.isNaN(abvNum) ? null : abvNum,
+            abv: Number.isNaN(abvNum) ? (known?.abv ?? null) : abvNum,
             size_ml: parseInt(c.size, 10),
-            country: country || null,
-            region: region || null,
+            country: country || known?.country || null,
+            region: region || (country ? null : known?.region) || null,
             status: c.bstatus,
             quantity: qty,
             fill_percent: c.bstatus === 'open' ? Number(c.fill) : (c.bstatus === 'empty' ? 0 : 100),
-            is_collection: false,
+            is_collection: !!known?.is_collection,
             is_sample: false,
+            is_us: !!known?.is_us,
             barcode: c.barcode.trim() || null,
             notes: c.notes.trim() || null,
-            min_stock: null,
+            min_stock: known?.min_stock ?? null,
             reorder: false,
             last_price: null,
           }

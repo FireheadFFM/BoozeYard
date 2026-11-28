@@ -482,7 +482,7 @@ function Main({ userId, onLogout }) {
         )}
         {!loading && tab === 'buy' && <Einkauf bottles={bottles} wishlist={wishlist} reload={loadAll} />}
         {!loading && tab === 'admin' && (
-          <Verwaltung key={adminKey} bottles={bottles} cats={cats} rooms={rooms} locations={locations} reload={loadAll} />
+          <Verwaltung key={adminKey} bottles={bottles} cats={cats} rooms={rooms} locations={locations} reload={loadAll} onEdit={id => { setTab('bottles'); setEditId(id) }} />
         )}
       </main>
       <Chat hidden={(tab === 'capture' && capView === 'form') || (tab === 'bottles' && !!editId)}
@@ -524,6 +524,7 @@ function BottleInfo({ b, thumb, place, cat, group, lastIn, onClose, onEdit, onGa
             <div className="tags">
               {b.is_collection && <span className="tag">Sammlung</span>}
               {b.is_sample && <span className="tag">Sample</span>}
+              {b.is_us && <span className="tag us">🇺🇸 USA</span>}
               {b.reorder && <span className="tag warn">Vorgemerkt</span>}
             </div>
           </div>
@@ -555,6 +556,7 @@ function BottleInfo({ b, thumb, place, cat, group, lastIn, onClose, onEdit, onGa
 
 function BottleList({ bottles, cats, rooms, locations, thumbs, lastIn = {}, placeReq, reload, onEdit }) {
   const [q, setQ] = useState('')
+  const [usOnly, setUsOnly] = useState(false)
   const [catId, setCatId] = useState('')
   const [status, setStatus] = useState('')
   const [roomId, setRoomId] = useState('')
@@ -577,8 +579,9 @@ function BottleList({ bottles, cats, rooms, locations, thumbs, lastIn = {}, plac
   const [undoAsk, setUndoAsk] = useState(null)     // { b, cands }: zu welchem Stapel zurück
   const [mergeAsk, setMergeAsk] = useState(null)     // { keepId }: Einträge zusammenführen
   const [mergeBusy, setMergeBusy] = useState(false)
+  const [openGroups, setOpenGroups] = useState(() => new Map())   // Produktkarten: Schlüssel -> von Hand auf-/zugeklappt
   const [placeMode, setPlaceMode] = useState(false) // Orts-Ansicht (aus QR-Code): leere Flaschen ausgeblendet
-  useEffect(() => { setLimit(60) }, [q, catId, status, roomId, locId, sortBy])
+  useEffect(() => { setLimit(60) }, [q, catId, status, usOnly, roomId, locId, sortBy])
   useEffect(() => {
     if (!placeReq || !placeReq.key) return
     setQ(''); setCatId(''); setStatus(''); setRoomId(placeReq.roomId); setLocId(placeReq.locId); setPlaceMode(true)
@@ -690,6 +693,7 @@ function BottleList({ bottles, cats, rooms, locations, thumbs, lastIn = {}, plac
       const main = mainOf(b)
       if (catId && main?.id !== catId) return false
       if (status && b.status !== status) return false
+      if (usOnly && !b.is_us) return false
       if (placeMode && !status && b.status === 'empty') return false
       if (roomId && b.room_id !== roomId) return false
       if (locId && b.location_id !== locId) return false
@@ -704,34 +708,37 @@ function BottleList({ bottles, cats, rooms, locations, thumbs, lastIn = {}, plac
     // Zuletzt erfasst: neueste Zugangsbuchung zuerst, Flaschen ohne Buchung ans Ende (stabil nach Name)
     if (sortBy === 'recent') list.sort((x, y) => (lastIn[y.id] || '').localeCompare(lastIn[x.id] || ''))
     return list
-  }, [bottles, q, catId, status, roomId, locId, catById, roomById, locById, sortBy, lastIn, placeMode])
+  }, [bottles, q, catId, status, usOnly, roomId, locId, catById, roomById, locById, sortBy, lastIn, placeMode])
 
   const total = filtered.reduce((s, b) => s + (b.status === 'empty' ? 0 : b.quantity), 0)
   const roomLocs = locations.filter(l => l.room_id === roomId)
 
-  // Summenzeilen: bei einer Textsuche je Produkt, das in mehreren Einträgen vorkommt (z. B. in mehreren Kisten)
-  const sumRows = useMemo(() => {
-    if (!q.trim() || placeMode) return []
-    const rows = []
-    const seen = new Set()
+  // Produktkarten: ein Produkt mit mehreren Einträgen (z. B. in mehreren Kisten) erscheint als eine Karte
+  // mit Summe und Orten; darunter lassen sich die Einträge je Ort aufklappen. Orts-Ansicht und Auswahlmodus bleiben flach.
+  const listItems = useMemo(() => {
+    const flat = placeMode || selMode
+    const byKey = new Map()
+    if (!flat) for (const b of filtered) { const k = productKey(b); byKey.set(k, [...(byKey.get(k) || []), b]) }
+    const out = []
+    const done = new Set()
+    // Bei einer Suche, die nur wenige Produkte trifft, sind die Einträge gleich aufgeklappt (Öffnen/Bearbeiten ohne Extra-Tipp)
+    const autoOpen = !!q.trim() && byKey.size <= 3
     for (const b of filtered) {
-      const key = productKey(b)
-      if (seen.has(key)) continue
-      seen.add(key)
-      const g = groups.get(key)
-      if (!g) continue
-      const live = g.entries.filter(e => e.status !== 'empty')
-      if (live.length < 2) continue
-      const places = new Set(live.map(e => `${e.room_id}|${e.location_id || ''}`)).size
-      rows.push({
-        key,
-        label: `${g.rep.brand} ${g.rep.name}${g.rep.size_ml ? ` ${g.rep.size_ml} ml` : ''}`,
-        text: `${g.closed} geschlossen${g.open > 0 ? `, ${g.open} offen` : ''} · ${places} ${places === 1 ? 'Ort' : 'Orte'}`,
-      })
-      if (rows.length >= 5) break
+      const k = productKey(b)
+      const list = byKey.get(k)
+      if (flat || !list || list.length < 2) { out.push({ b }); continue }
+      if (done.has(k)) continue
+      done.add(k)
+      const open = openGroups.has(k) ? openGroups.get(k) : autoOpen
+      out.push({ head: { key: k, entries: list, open } })
+      if (open) for (const e of list) out.push({ b: e, nested: true })
     }
-    return rows
-  }, [filtered, groups, q, placeMode])
+    return out
+  }, [filtered, placeMode, selMode, openGroups, q])
+
+  function toggleGroup(k, isOpen) {
+    setOpenGroups(prev => { const n = new Map(prev); n.set(k, !isOpen); return n })
+  }
 
   function fail(error) {
     setMsg('Fehler: ' + error.message)
@@ -921,6 +928,7 @@ function BottleList({ bottles, cats, rooms, locations, thumbs, lastIn = {}, plac
             <option value="">Alle Status</option>
             {Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
+          <button type="button" className={'us-filter' + (usOnly ? ' on' : '')} aria-pressed={usOnly} onClick={() => setUsOnly(v => !v)} title="Nur Flaschen aus den USA">🇺🇸 USA</button>
         </div>
         <div className="filter-row">
           <select value={roomId} onChange={e => { setRoomId(e.target.value); setLocId('') }}>
@@ -1113,15 +1121,48 @@ function BottleList({ bottles, cats, rooms, locations, thumbs, lastIn = {}, plac
         <div className="empty">{bottles.length === 0 ? 'Noch keine Flaschen eingetragen.' : 'Keine Treffer für diese Filter.'}</div>
       )}
 
-      {sumRows.length > 0 && (
-        <div className="sum-box">
-          {sumRows.map(r => (
-            <div key={r.key} className="sum-row"><b>{r.label}</b> · {r.text}</div>
-          ))}
-        </div>
-      )}
-
-      {filtered.slice(0, limit).map(b => {
+      {listItems.slice(0, limit).map(it => {
+        if (it.head) {
+          const hd = it.head
+          const live = hd.entries.filter(e => e.status !== 'empty')
+          const rep0 = (live[0] || hd.entries[0])
+          const closed = live.reduce((n, e) => n + (e.status === 'closed' ? e.quantity : 0), 0)
+          const opened = live.reduce((n, e) => n + (e.status === 'open' ? e.quantity : 0), 0)
+          const where = new Map()
+          for (const e of live) {
+            const pl = [roomById[e.room_id]?.name, locById[e.location_id]?.name].filter(Boolean).join(' › ') || 'ohne Ort'
+            const w = where.get(pl) || { n: 0, open: 0 }
+            w.n += e.quantity; if (e.status === 'open') w.open += e.quantity
+            where.set(pl, w)
+          }
+          const hthumb = rep0.image_thumb ? thumbs[rep0.image_thumb] : null
+          const gg = groups.get(hd.key)
+          const hsub = catById[rep0.category_id]
+          const hmain = mainOf(rep0)
+          return (
+            <div key={'g-' + hd.key} className="card group-card">
+              <div className={'card-icon' + (hthumb ? ' has-thumb zoomable' : '')} onClick={hthumb ? () => openGallery(rep0) : undefined}>
+                {hthumb ? <img className="thumb" src={hthumb} alt="" loading="lazy" /> : <BottleIcon />}
+              </div>
+              <div className="card-info">
+                <h3 className="name-link" role="button" tabIndex={0} title="Details anzeigen" onClick={() => setInfoId(rep0.id)}>{rep0.brand} {rep0.name}{rep0.vintage ? ` (${rep0.vintage})` : ''}</h3>
+                <p>
+                  {[hmain?.name, hsub && hsub.id !== hmain?.id ? hsub.name : null].filter(Boolean).join(' · ')}
+                  {rep0.abv !== null ? ` · ${rep0.abv} %` : ''}{` · ${rep0.size_ml} ml`}
+                </p>
+                <span className="badge">{closed} geschlossen{opened > 0 ? ` · ${opened} offen` : ''} · {where.size} {where.size === 1 ? 'Ort' : 'Orte'}</span>
+                <div className="g-places">
+                  {[...where.entries()].map(([pl, w]) => <span key={pl} className="g-place">{w.n}× {pl}{w.open > 0 && w.open < w.n ? ` (${w.open} offen)` : (w.open > 0 ? ' (offen)' : '')}</span>)}
+                </div>
+                {gg && gg.low && !gg.reorder && <div className="tags"><span className="tag warn">Unter Mindestbestand ({gg.closed}/{gg.min})</span></div>}
+              </div>
+              <button type="button" className="g-toggle" onClick={() => toggleGroup(hd.key, hd.open)} aria-expanded={hd.open}>
+                {hd.open ? 'Einträge zuklappen ▲' : `${hd.entries.length} Einträge zeigen ▼`}
+              </button>
+            </div>
+          )
+        }
+        const b = it.b
         const sub = catById[b.category_id]
         const main = mainOf(b)
         const label = abvLabel(b.abv)
@@ -1131,7 +1172,7 @@ function BottleList({ bottles, cats, rooms, locations, thumbs, lastIn = {}, plac
         // Mindestbestand gilt je Produkt: Tag nur an nicht leeren Einträgen (oder am Hauptstück, wenn alles leer ist)
         const showLow = !!g && g.low && !g.reorder && (b.status !== 'empty' || (g.live === 0 && g.rep.id === b.id))
         return (
-          <div key={b.id} className={'card' + (b.status === 'empty' ? ' dim' : '') + (selMode && sel.has(b.id) ? ' picked' : '')}>
+          <div key={b.id} className={'card' + (it.nested ? ' nested' : '') + (b.status === 'empty' ? ' dim' : '') + (selMode && sel.has(b.id) ? ' picked' : '')}>
             {selMode && (
               <label className="sel-check" onClick={e => e.stopPropagation()}>
                 <input type="checkbox" checked={sel.has(b.id)} onChange={() => toggleSel(b.id)} />
@@ -1163,6 +1204,7 @@ function BottleList({ bottles, cats, rooms, locations, thumbs, lastIn = {}, plac
                 {label && label !== 'Standard' && <span className="tag">{label}</span>}
                 {b.is_collection && <span className="tag">Sammlung</span>}
                 {b.is_sample && <span className="tag">Sample</span>}
+                {b.is_us && <span className="tag us">🇺🇸 USA</span>}
                 {showLow && <span className="tag warn">Unter Mindestbestand ({g.closed}/{g.min})</span>}
                 <button type="button" className={'tag tag-btn' + (b.reorder ? ' on' : '')} onClick={() => toggleReorder(b)}>{b.reorder ? 'Vorgemerkt ✓' : '+ Nachkaufen'}</button>
               </div>
@@ -1190,9 +1232,9 @@ function BottleList({ bottles, cats, rooms, locations, thumbs, lastIn = {}, plac
           </div>
         )
       })}
-      {filtered.length > limit && (
+      {listItems.length > limit && (
         <button type="button" className="scan-btn secondary more-btn" onClick={() => setLimit(l => l + 60)}>
-          Mehr anzeigen ({filtered.length - limit} weitere)
+          Mehr anzeigen ({listItems.length - limit} weitere)
         </button>
       )}
     </>
@@ -1525,6 +1567,7 @@ function initialForm(bottle, prefill, cats, series = { roomId: '', locId: '' }) 
     newRoom: '', newLoc: '',
     is_collection: !!src.is_collection,
     is_sample: edit ? bottle.is_sample : false,
+    is_us: !!src.is_us,
     is_purchase: false,
     min_stock: src.min_stock === null || src.min_stock === undefined ? '' : String(src.min_stock),
     reorder: edit ? !!bottle.reorder : false,
@@ -1851,6 +1894,7 @@ function BottleForm({ userId, bottle, prefill, cats, rooms, locations, lookups, 
         fill_percent: f.status === 'open' ? Number(f.fill_percent) : (f.status === 'empty' ? 0 : 100),
         is_collection: f.is_collection,
         is_sample: f.is_sample,
+        is_us: !!f.is_us,
         barcode: f.barcode.trim() || null,
         notes: f.notes.trim() || null,
         min_stock: f.min_stock === '' ? null : parseInt(f.min_stock, 10),
@@ -2116,6 +2160,7 @@ function BottleForm({ userId, bottle, prefill, cats, rooms, locations, lookups, 
       <label className="check"><input type="checkbox" checked={f.reorder} onChange={e => set('reorder', e.target.checked)} /> Zum Nachkaufen vormerken</label>
       <label className="check"><input type="checkbox" checked={f.is_collection} onChange={e => set('is_collection', e.target.checked)} /> Gehört zur Sammlung</label>
       <label className="check"><input type="checkbox" checked={f.is_sample} onChange={e => set('is_sample', e.target.checked)} /> Gratis-Muster (Sample)</label>
+      <label className="check"><input type="checkbox" checked={f.is_us} onChange={e => set('is_us', e.target.checked)} /> 🇺🇸 Aus den USA (hier nicht erhältlich)</label>
       {!edit && <label className="check"><input type="checkbox" checked={f.is_purchase} onChange={e => set('is_purchase', e.target.checked)} /> Neu gekauft (Wareneingang)</label>}
 
       {edit && bottle.status === 'closed' && bottle.quantity >= 2 && (
