@@ -3,7 +3,7 @@
 export const SIZES = [20, 30, 50, 100, 200, 350, 500, 700, 750, 1000, 1500, 1750]
 export const STATUS = { closed: 'Geschlossen', open: 'Offen', empty: 'Leer' }
 export const BUCKET = 'bottle-images'
-export const APP_VERSION = 'U33'
+export const APP_VERSION = 'U36'
 
 /* ---------- Rum-Kategorien nach dem Smuggler's-Cove-System ----------
    Nur das System (die Kategorienamen). Die Zuordnung der einzelnen Rums ist eine eigene Einordnung nach
@@ -18,6 +18,7 @@ export const SC_GROUPS = [
     'Cane Coffey Still Aged', 'Cane Pot Still Unaged', 'Cane Pot Still Aged',
     'Cane AOC Martinique Rhum Agricole Blanc', 'Cane AOC Martinique Rhum Agricole Vieux', 'Cane AOC Martinique Rhum Agricole Long Aged',
     'Pot Still Unaged Cachaça', 'Pot Still Aged Cachaça']],
+  ['Eigene Ergänzung (nicht Teil des Systems)', ['Spiced Rum']],
 ]
 export const SC_CATEGORIES = SC_GROUPS.flatMap(([, list]) => list)
 export const scCanon = s => {
@@ -60,9 +61,74 @@ export function capHint(l, bottles, add = 0) {
 
 export const normKey = s => String(s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '')
 
+/* ---------- Gleiche Produkte erkennen ----------
+   Stufe 1 (automatisch): Schreibweisen werden vereinheitlicht (Punkte, Apostroph, Akzente, Groß-/Kleinschreibung, Füllwort am Ende wie "Rum").
+   Stufe 2 (bestätigt): Gleichsetzungen aus der Tabelle product_aliases (z. B. Plantation = Planteray), von der App vorgeschlagen und vom Benutzer bestätigt. */
+const GENERIC_TAIL = new Set(['rum', 'rhum', 'ron', 'whisky', 'whiskey', 'gin', 'vodka', 'wodka', 'liqueur', 'likor', 'liquor', 'spirit', 'spirits', 'brandy', 'cachaca'])
+export const tidyTokens = s => {
+  const t = String(s ?? '').toLowerCase().replace(/ß/g, 'ss').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/['’`´]/g, '').replace(/\./g, '').replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean)
+  while (t.length > 1 && GENERIC_TAIL.has(t[t.length - 1])) t.pop()
+  return t
+}
+export const tidy = s => tidyTokens(s).join('')
+
+let REG = { brand: new Map(), prod: new Map(), labels: new Map(), groups: new Map(), different: new Set() }
+const rootOf = (map, k) => { let n = 0; while (map.has(k) && map.get(k) !== k && n++ < 50) k = map.get(k); return k }
+const pairKey = (a, b) => (a < b ? `${a}~${b}` : `${b}~${a}`)
+
+// Lädt die bestätigten Gleichsetzungen (Zeilen aus product_aliases); ohne Zeilen gilt nur die automatische Vereinheitlichung
+export function setAliases(rows) {
+  const reg = { brand: new Map(), prod: new Map(), labels: new Map(), groups: new Map(), different: new Set() }
+  const union = (map, a, b) => {
+    const ra = rootOf(map, a), rb = rootOf(map, b)
+    if (!map.has(ra)) map.set(ra, ra)
+    if (!map.has(rb)) map.set(rb, rb)
+    if (ra === rb) return
+    const [keep, drop] = ra < rb ? [ra, rb] : [rb, ra]
+    map.set(drop, keep)
+  }
+  for (const r of rows || []) {
+    const map = r.kind === 'brand' ? reg.brand : reg.prod
+    if (r.same === false) { reg.different.add(`${r.kind}:${pairKey(r.a_key, r.b_key)}`); continue }
+    union(map, r.a_key, r.b_key)
+    if (r.a_label) reg.labels.set(`${r.kind}:${r.a_key}`, r.a_label)
+    if (r.b_label) reg.labels.set(`${r.kind}:${r.b_key}`, r.b_label)
+  }
+  for (const [kind, map] of [['brand', reg.brand], ['prod', reg.prod]]) {
+    for (const k of map.keys()) {
+      const root = rootOf(map, k)
+      const g = reg.groups.get(`${kind}:${root}`) || new Set()
+      const label = reg.labels.get(`${kind === 'brand' ? 'brand' : 'product'}:${k}`)
+      if (label) g.add(label)
+      reg.groups.set(`${kind}:${root}`, g)
+    }
+  }
+  REG = reg
+}
+// Lockerer Schlüssel: Marke und Name zusammen (für freie Einträge ohne getrennte Marke, z. B. Einkaufsliste)
+export const looseKey = (brand, name) => tidy(`${brand || ''} ${name || ''}`)
+export const brandCanon = brand => rootOf(REG.brand, tidy(brand))
+// Gemeinsamer Schlüssel für Marke + Name (ohne Größe und Alkohol)
+export const productCore = (brand, name) => {
+  const raw = `${tidy(brand)}|${tidy(name)}`
+  const r = rootOf(REG.prod, raw)
+  return r !== raw ? r : `${brandCanon(brand)}|${tidy(name)}`
+}
+export const isDifferentPair = (kind, a, b) => REG.different.has(`${kind === 'brand' ? 'brand' : 'product'}:${pairKey(a, b)}`)
+// Weitere Schreibweisen desselben Produkts (für die Suche)
+export const aliasTerms = b => {
+  const out = []
+  const bg = REG.groups.get(`brand:${brandCanon(b.brand)}`)
+  if (bg) out.push(...bg)
+  const raw = `${tidy(b.brand)}|${tidy(b.name)}`
+  const pg = REG.groups.get(`prod:${rootOf(REG.prod, raw)}`)
+  if (pg) out.push(...pg)
+  return out
+}
+
 // Ein Produkt = gleiche Marke, Name, Größe und Alkoholgehalt (egal ob geschlossen, offen oder in mehreren Einträgen)
 export const productKey = b =>
-  `${normKey(b.brand)}|${normKey(b.name)}|${b.size_ml ?? ''}|${b.abv === null || b.abv === undefined || b.abv === '' ? '' : Number(b.abv)}`
+  `${productCore(b.brand, b.name)}|${b.size_ml ?? ''}|${b.abv === null || b.abv === undefined || b.abv === '' ? '' : Number(b.abv)}`
 
 // Gruppiert alle Einträge je Produkt. low = Mindestbestand gesetzt und weniger geschlossene Flaschen vorhanden.
 // Offene Flaschen zählen nicht mit: ist nur noch eine offene übrig, ist das Produkt "unter Mindestbestand".

@@ -585,3 +585,16 @@ a.shown-item { text-decoration: none; }
 .cap-bar-inner.over { background: #b5482a; }
 .cap-hint { font-size: 12px; color: #b09060; margin: 2px 0 6px; }
 .cap-hint.warn { color: #ffb199; }
+
+/* U35: gleiche Produkte */
+.pf-pairs { margin: 10px 0 16px; padding: 10px; border: 1px solid var(--line, #ddd); border-radius: 10px; }
+.pf-pairs h4 { margin: 0 0 6px; }
+.pf-pair { padding: 8px 0; border-top: 1px solid var(--line, #e5e5e5); }
+.pf-pair-btns { display: flex; gap: 8px; margin-top: 6px; }
+.pf-pair-btns .scan-btn { flex: 1; }
+
+/* U36: Einkauf bearbeiten */
+.buy-edit { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.buy-edit label { display: flex; flex-direction: column; gap: 2px; font-size: 0.85em; }
+.buy-edit-row { display: flex; gap: 8px; }
+.buy-edit-row label { flex: 1; }

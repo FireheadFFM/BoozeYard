@@ -3,7 +3,7 @@ import { supabase } from './supabase'
 import {
   SIZES, STATUS, BUCKET, APP_VERSION, fetchAll, lsGet, lsSet, abvLabel,
   digitsOnly, codeVariants, codeWarning, lookupBarcode,
-  productKey, stockGroups, pathsInUse, locLabel, capHint, SC_GROUPS, isRumMain,
+  productKey, stockGroups, pathsInUse, locLabel, capHint, SC_GROUPS, isRumMain, aliasTerms, setAliases,
 } from './utils'
 import { parsePlaceCode, parseLocCode, fmtLocCode } from './qr'
 import { splitEntry } from './split'
@@ -232,19 +232,21 @@ function Main({ userId, onLogout }) {
   }
 
   async function loadAll() {
-    const [b, r, l, c, lv, wl] = await Promise.all([
+    const [b, r, l, c, lv, wl, al] = await Promise.all([
       fetchAll(() => supabase.from('bottles').select('*').order('brand').order('name').order('id')),
       supabase.from('rooms').select('*').order('sort_order').order('name'),
       fetchAll(() => supabase.from('locations').select('*').order('name').order('id')),
       supabase.from('categories').select('*').order('sort_order'),
       fetchAll(() => supabase.from('lookup_values').select('*').order('name').order('id')),
       fetchAll(() => supabase.from('wishlist').select('*').order('created_at').order('id')),
+      fetchAll(() => supabase.from('product_aliases').select('*').order('created_at').order('id')),
     ])
     const err = b.error || r.error || l.error || c.error
     if (err) {
       setError('Daten konnten nicht geladen werden: ' + err.message)
     } else {
       setError(lv.error ? 'Hinweis: Picklisten fehlen noch (Datenbank-Update 03 ausführen).' : '')
+      setAliases(al.error ? [] : (al.data || []))   // vor setBottles, damit die Gruppierung sofort stimmt
       setBottles(b.data)
       setRooms(r.data)
       setLocations(l.data)
@@ -526,7 +528,7 @@ function BottleInfo({ b, thumb, place, cat, group, lastIn, onClose, onEdit, onGa
             <div className="tags">
               {b.is_collection && <span className="tag">Sammlung</span>}
               {b.is_sample && <span className="tag">Sample</span>}
-              {b.is_us && <span className="tag us">🇺🇸 USA</span>}
+              {b.is_us && <span className="tag us">USA</span>}
               {b.reorder && <span className="tag warn">Vorgemerkt</span>}
             </div>
           </div>
@@ -701,7 +703,7 @@ function BottleList({ bottles, cats, rooms, locations, thumbs, lastIn = {}, plac
       if (locId && b.location_id !== locId) return false
       if (match) {
         const p = prepare([b.brand, b.name, b.vintage, b.country, b.region, b.notes, b.barcode,
-          sub?.name, main?.name, b.sc_category, roomById[b.room_id]?.name, locById[b.location_id]?.name])
+          sub?.name, main?.name, b.sc_category, roomById[b.room_id]?.name, locById[b.location_id]?.name, ...aliasTerms(b)])
         if (!match(p)) return false
       }
       return true
@@ -929,7 +931,7 @@ function BottleList({ bottles, cats, rooms, locations, thumbs, lastIn = {}, plac
             <option value="">Alle Status</option>
             {Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
-          <button type="button" className={'us-filter' + (usOnly ? ' on' : '')} aria-pressed={usOnly} onClick={() => setUsOnly(v => !v)} title="Nur Flaschen aus den USA">🇺🇸 USA</button>
+          <button type="button" className={'us-filter' + (usOnly ? ' on' : '')} aria-pressed={usOnly} onClick={() => setUsOnly(v => !v)} title="Nur Flaschen aus den USA">USA</button>
         </div>
         <div className="filter-row">
           <select value={roomId} onChange={e => { setRoomId(e.target.value); setLocId('') }}>
@@ -1210,7 +1212,7 @@ function BottleList({ bottles, cats, rooms, locations, thumbs, lastIn = {}, plac
                 {label && label !== 'Standard' && <span className="tag">{label}</span>}
                 {b.is_collection && <span className="tag">Sammlung</span>}
                 {b.is_sample && <span className="tag">Sample</span>}
-                {b.is_us && <span className="tag us">🇺🇸 USA</span>}
+                {b.is_us && <span className="tag us">USA</span>}
                 {b.sc_category && <span className="tag" title="Smuggler's-Cove-Kategorie">{b.sc_category}</span>}
                 {showLow && <span className="tag warn">Unter Mindestbestand ({g.closed}/{g.min})</span>}
                 <button type="button" className={'tag tag-btn' + (b.reorder ? ' on' : '')} onClick={() => toggleReorder(b)}>{b.reorder ? 'Vorgemerkt ✓' : '+ Nachkaufen'}</button>
@@ -2186,7 +2188,7 @@ function BottleForm({ userId, bottle, prefill, cats, rooms, locations, lookups, 
       <label className="check"><input type="checkbox" checked={f.reorder} onChange={e => set('reorder', e.target.checked)} /> Zum Nachkaufen vormerken</label>
       <label className="check"><input type="checkbox" checked={f.is_collection} onChange={e => set('is_collection', e.target.checked)} /> Gehört zur Sammlung</label>
       <label className="check"><input type="checkbox" checked={f.is_sample} onChange={e => set('is_sample', e.target.checked)} /> Gratis-Muster (Sample)</label>
-      <label className="check"><input type="checkbox" checked={f.is_us} onChange={e => set('is_us', e.target.checked)} /> 🇺🇸 Aus den USA (hier nicht erhältlich)</label>
+      <label className="check"><input type="checkbox" checked={f.is_us} onChange={e => set('is_us', e.target.checked)} /> Aus den USA (hier nicht erhältlich)</label>
       {!edit && <label className="check"><input type="checkbox" checked={f.is_purchase} onChange={e => set('is_purchase', e.target.checked)} /> Neu gekauft (Wareneingang)</label>}
 
       {edit && bottle.status === 'closed' && bottle.quantity >= 2 && (

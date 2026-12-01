@@ -17,7 +17,7 @@ export default function Verwaltung({ bottles, cats, rooms, locations, reload, on
         <h2 className="admin-title">{titles[view]}</h2>
         {view === 'rooms' && <Rooms bottles={bottles} rooms={rooms} locations={locations} reload={reload} />}
         {view === 'qr' && <QrPrint rooms={rooms} locations={locations} />}
-        {view === 'check' && <Pruefen bottles={bottles} cats={cats} rooms={rooms} locations={locations} onEdit={onEdit} />}
+        {view === 'check' && <Pruefen bottles={bottles} cats={cats} rooms={rooms} locations={locations} onEdit={onEdit} reload={reload} />}
         {view === 'export' && <Export bottles={bottles} cats={cats} rooms={rooms} locations={locations} reload={reload} />}
         {view === 'youtube' && <div className="panel"><YoutubeRezepte /></div>}
       </>

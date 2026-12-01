@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { supabase } from './supabase'
 import { SHOPS, shopLink, productQuery } from './shops'
-import { stockGroups, normKey, lsGet, lsSet } from './utils'
+import { stockGroups, looseKey, aliasTerms, lsGet, lsSet } from './utils'
 import { searchList } from './search'
 
 const eur = n => (n === null || n === undefined ? '' : Number(n).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' }))
@@ -18,7 +18,8 @@ export default function Einkauf({ bottles, wishlist = [], cats = [], thumbs = {}
   const [copied, setCopied] = useState(false)
   const [newItem, setNewItem] = useState('')
   const [newQty, setNewQty] = useState(1)
-  const [newUs, setNewUs] = useState(false)
+  const [editId, setEditId] = useState(null)
+  const [ef, setEf] = useState({ brand: '', name: '', qty: '1', size: '', notes: '' })
   const [usOnly, setUsOnly] = useState(false)
   const [compact, setCompact] = useState(() => lsGet('buy_compact') === '1')
   const [openRows, setOpenRows] = useState(() => new Set())
@@ -39,11 +40,11 @@ export default function Einkauf({ bottles, wishlist = [], cats = [], thumbs = {}
   // Etikett zu freien Einträgen: gleiche Marke+Name im Bestand (Größe nur, wenn beide sie kennen)
   const thumbByName = useMemo(() => {
     const m = new Map()
-    for (const b of bottles) if (b.image_thumb) { const k = normKey(b.brand + b.name); if (!m.has(k)) m.set(k, b.image_thumb) }
+    for (const b of bottles) if (b.image_thumb) { const k = looseKey(b.brand, b.name); if (!m.has(k)) m.set(k, b.image_thumb) }
     return m
   }, [bottles])
   const thumbOfGroup = g => { const e = g.rep.image_thumb ? g.rep : g.entries.find(x => x.image_thumb); return e ? thumbs[e.image_thumb] : null }
-  const thumbOfWish = w => thumbs[thumbByName.get(normKey((w.brand || '') + w.name))] || null
+  const thumbOfWish = w => thumbs[thumbByName.get(looseKey(w.brand, w.name))] || null
 
   // Vorschläge beim Tippen: bekannte Produkte aus dem Bestand (schlaue Suche)
   const suggestions = useMemo(() => {
@@ -52,7 +53,7 @@ export default function Einkauf({ bottles, wishlist = [], cats = [], thumbs = {}
       const r = g.rep
       const sub = catById[r.category_id]
       const main = sub?.parent_id ? catById[sub.parent_id] : sub
-      return [r.brand, r.name, r.size_ml, r.country, r.region, sub?.name, main?.name, r.sc_category]
+      return [r.brand, r.name, r.size_ml, r.country, r.region, sub?.name, main?.name, r.sc_category, ...aliasTerms(r)]
     }, 6)
   }, [newItem, groups, catById])
 
@@ -99,9 +100,25 @@ export default function Einkauf({ bottles, wishlist = [], cats = [], thumbs = {}
   async function addItem() {
     const name = newItem.trim()
     if (!name) return
-    const { error } = await supabase.from('wishlist').insert({ brand: '', name, quantity: Math.max(1, parseInt(newQty, 10) || 1), is_us: newUs })
+    const { error } = await supabase.from('wishlist').insert({ brand: '', name, quantity: Math.max(1, parseInt(newQty, 10) || 1) })
     if (error) return setMsg('Fehler: ' + error.message)
-    setNewItem(''); setNewQty(1); setNewUs(false); setMsg(''); setInfo('')
+    setNewItem(''); setNewQty(1); setMsg(''); setInfo('')
+    reload()
+  }
+
+  function startEdit(w) {
+    setEditId(w.id)
+    setEf({ brand: w.brand || '', name: w.name || '', qty: String(w.quantity || 1), size: w.size_ml ? String(w.size_ml) : '', notes: w.notes || '' })
+  }
+  async function saveEdit(w) {
+    const name = ef.name.trim()
+    if (!name) return setMsg('Der Name darf nicht leer sein.')
+    const size = parseInt(ef.size, 10)
+    const { error } = await supabase.from('wishlist').update({
+      brand: ef.brand.trim(), name, quantity: Math.max(1, parseInt(ef.qty, 10) || 1), size_ml: size > 0 ? size : null, notes: ef.notes.trim() || null,
+    }).eq('id', w.id)
+    if (error) return setMsg('Fehler: ' + error.message)
+    setEditId(null); setMsg('')
     reload()
   }
 
@@ -138,7 +155,7 @@ export default function Einkauf({ bottles, wishlist = [], cats = [], thumbs = {}
   }, [wishlist, items, usOnly])
 
   async function copyList() {
-    const text = rows.map(r => `${r.qty}× ${r.label}${r.size ? ` (${r.size} ml)` : ''}${r.us ? ' 🇺🇸' : ''}`).join('\n')
+    const text = rows.map(r => `${r.qty}× ${r.label}${r.size ? ` (${r.size} ml)` : ''}${r.us ? ' (USA)' : ''}`).join('\n')
     try {
       if (navigator.share) await navigator.share({ title: usOnly ? 'Einkaufsliste USA' : 'Einkaufsliste', text })
       else { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1800) }
@@ -192,15 +209,33 @@ export default function Einkauf({ bottles, wishlist = [], cats = [], thumbs = {}
             <p>{r.qty}× kaufen{w.notes ? ` · ${w.notes}` : ''}</p>
             <div className="tags">
               <span className="tag">Neues Produkt</span>
-              {w.is_us && <span className="tag us">🇺🇸 USA</span>}
+              {w.is_us && <span className="tag us">USA</span>}
               <button type="button" className={'tag tag-btn' + (w.is_us ? ' on' : '')} onClick={() => toggleUsWish(w)}>{w.is_us ? 'USA ✓' : '+ USA'}</button>
             </div>
           </div>
-          {shopParts(q, pr)}
-          <div className="actions full">
-            <button onClick={() => searchPrices({ id: 'w' + w.id }, q)} disabled={pr?.loading}>{pr?.loading ? 'Sucht Preise…' : 'Preise suchen (KI)'}</button>
-            <button className="ghost" onClick={() => removeItem(w)}>Entfernen</button>
-          </div>
+          {editId === w.id && (
+            <div className="buy-edit full">
+              <label>Marke<input value={ef.brand} onChange={e => setEf({ ...ef, brand: e.target.value })} placeholder="optional" /></label>
+              <label>Name<input value={ef.name} onChange={e => setEf({ ...ef, name: e.target.value })} /></label>
+              <div className="buy-edit-row">
+                <label>Menge<input type="number" min="1" value={ef.qty} onChange={e => setEf({ ...ef, qty: e.target.value })} /></label>
+                <label>Größe (ml)<input type="number" min="0" value={ef.size} onChange={e => setEf({ ...ef, size: e.target.value })} placeholder="optional" /></label>
+              </div>
+              <label>Notiz<input value={ef.notes} onChange={e => setEf({ ...ef, notes: e.target.value })} placeholder="optional" /></label>
+              <div className="actions">
+                <button onClick={() => saveEdit(w)}>Speichern</button>
+                <button className="ghost" onClick={() => { setEditId(null); setMsg('') }}>Abbrechen</button>
+              </div>
+            </div>
+          )}
+          {editId !== w.id && shopParts(q, pr)}
+          {editId !== w.id && (
+            <div className="actions full">
+              <button onClick={() => searchPrices({ id: 'w' + w.id }, q)} disabled={pr?.loading}>{pr?.loading ? 'Sucht Preise…' : 'Preise suchen (KI)'}</button>
+              <button className="ghost" onClick={() => startEdit(w)}>Bearbeiten</button>
+              <button className="ghost" onClick={() => removeItem(w)}>Entfernen</button>
+            </div>
+          )}
         </div>
       )
     }
@@ -220,7 +255,7 @@ export default function Einkauf({ bottles, wishlist = [], cats = [], thumbs = {}
           <div className="tags">
             {flagged && <span className="tag warn">Vorgemerkt</span>}
             {low && <span className="tag warn">Mindestbestand {g.closed}/{g.min}{g.open > 0 ? ` · ${g.open} offen` : ''}</span>}
-            {us && <span className="tag us">🇺🇸 USA</span>}
+            {us && <span className="tag us">USA</span>}
             <button type="button" className={'tag tag-btn' + (us ? ' on' : '')} onClick={() => toggleUsGroup(g, !us)}>{us ? 'USA ✓' : '+ USA'}</button>
           </div>
         </div>
@@ -242,7 +277,7 @@ export default function Einkauf({ bottles, wishlist = [], cats = [], thumbs = {}
         {rows.length > 0 && <button className="mini" onClick={copyList}>{copied ? 'Kopiert' : usOnly ? 'USA-Liste teilen' : 'Liste teilen'}</button>}
       </div>
       <div className="buy-tools">
-        <button type="button" className={'us-filter' + (usOnly ? ' on' : '')} onClick={() => setUsOnly(v => !v)} aria-pressed={usOnly}>🇺🇸 USA</button>
+        <button type="button" className={'us-filter' + (usOnly ? ' on' : '')} onClick={() => setUsOnly(v => !v)} aria-pressed={usOnly}>USA</button>
         <div className="buy-view" role="group" aria-label="Ansicht">
           <button type="button" className={!compact ? 'on' : ''} onClick={() => setCompactMode(false)}>Mit Bildern</button>
           <button type="button" className={compact ? 'on' : ''} onClick={() => setCompactMode(true)}>Kompakt</button>
@@ -255,7 +290,6 @@ export default function Einkauf({ bottles, wishlist = [], cats = [], thumbs = {}
         <input className="qty" type="number" min="1" value={newQty} onChange={e => setNewQty(e.target.value)} aria-label="Menge (für neue Produkte)" />
         <button onClick={addItem}>Hinzufügen</button>
       </div>
-      <label className="buy-us-check"><input type="checkbox" checked={newUs} onChange={e => setNewUs(e.target.checked)} /> 🇺🇸 Gibt es nur in den USA (für neue Produkte)</label>
       {suggestions.length > 0 && (
         <div className="buy-sugg">
           <div className="hint">Schon im Bestand – antippen zum Nachkaufen:</div>
@@ -266,7 +300,7 @@ export default function Einkauf({ bottles, wishlist = [], cats = [], thumbs = {}
             const on = g.reorder || g.low
             return (
               <button key={g.key} type="button" className="buy-sugg-row" onClick={() => pickKnown(g)}>
-                <span className="s-name">{r.brand} {r.name}{r.size_ml ? ` · ${r.size_ml} ml` : ''}{g.entries.some(x => x.is_us) ? ' 🇺🇸' : ''}</span>
+                <span className="s-name">{r.brand} {r.name}{r.size_ml ? ` · ${r.size_ml} ml` : ''}{g.entries.some(x => x.is_us) ? ' · USA' : ''}</span>
                 <span className="s-sub">{state}{where > 1 ? ` · ${where} Räume` : ''}</span>
                 <span className="s-act">{on ? 'schon auf der Liste' : 'Nachkaufen'}</span>
               </button>
@@ -287,7 +321,7 @@ export default function Einkauf({ bottles, wishlist = [], cats = [], thumbs = {}
                 <button type="button" className={'buy-row' + (open ? ' open' : '')} onClick={() => toggleRow(r.key)} aria-expanded={open}>
                   <b className="b-qty">{r.qty}×</b>
                   <span className="b-name">{r.label}{r.size ? ` · ${r.size} ml` : ''}</span>
-                  {r.us && <span className="tag us">🇺🇸</span>}
+                  {r.us && <span className="tag us">USA</span>}
                   <span className="b-arrow">{open ? '▲' : '▼'}</span>
                 </button>
                 {open && renderCard(r)}

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from './supabase'
-import { BUCKET, STATUS, normKey, digitsOnly, codeVariants, lsGet, lsSet, resizeImage, locLabel, capHint } from './utils'
+import { BUCKET, STATUS, productCore, looseKey, digitsOnly, codeVariants, lsGet, lsSet, resizeImage, locLabel, capHint } from './utils'
 import { decodeFromFile, runAnalyze, aiToPrefill, ensureRoom, ensureLocation, ensureLookup, clearReorderFor } from './shared'
 
 /* ---------- Zwischenspeicher auf dem Handy (IndexedDB) ---------- */
@@ -65,9 +65,9 @@ function candidatesFor(c, bottles) {
   }
   const size = parseInt(c.size, 10)
   if (c.brand && c.name) {
-    const key = normKey(c.brand + c.name)
+    const key = productCore(c.brand, c.name), lk = looseKey(c.brand, c.name)
     for (const b of bottles) {
-      if (!found.includes(b) && normKey(b.brand + b.name) === key && (!size || !b.size_ml || b.size_ml === size)) found.push(b)
+      if (!found.includes(b) && (productCore(b.brand, b.name) === key || looseKey(b.brand, b.name) === lk) && (!size || !b.size_ml || b.size_ml === size)) found.push(b)
     }
   }
   return found
@@ -251,7 +251,7 @@ export default function Schnell({ userId, bottles, cats, rooms, locations, looku
     const groups = []
     for (const it of list) {
       const c = cardFromItem(it, preset)
-      const key = it.barcode || (c.brand && c.name ? `n:${normKey(c.brand + c.name)}:${c.size}` : '')
+      const key = it.barcode || (c.brand && c.name ? `n:${productCore(c.brand, c.name)}:${c.size}` : '')
       const g = key ? groups.find(x => x.key === key) : null
       if (g) { g.card.members.push(it); g.card.qty = String(g.card.members.reduce((n, m) => n + (preset.status === 'open' ? 1 : (m.qty || 1)), 0)) } else groups.push({ key, card: c })
     }

@@ -48,7 +48,7 @@ function groupTerms(nt) {
 
 /* ---------- Tippfehler ---------- */
 // Editierabstand mit Buchstabendreher (Damerau/OSA), bricht früh ab
-function dist(a, b, max) {
+export function dist(a, b, max) {
   if (Math.abs(a.length - b.length) > max) return max + 1
   const d = []
   for (let i = 0; i <= a.length; i++) { d[i] = [i]; for (let j = 1; j <= b.length; j++) d[i][j] = i === 0 ? j : 0 }
