@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from './supabase'
-import { resizeImage, blobToBase64, digitsOnly, codeVariants, lsGet, lsSet } from './utils'
+import { resizeImage, blobToBase64, digitsOnly, codeVariants, lsGet, lsSet, locLabel, capHint } from './utils'
 import { ensureRoom, ensureLocation } from './shared'
 
 const norm = s => String(s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '')
@@ -219,7 +219,7 @@ export default function Lieferung({ bottles, cats, rooms, locations, lookups, re
               status: 'closed', quantity: qty, fill_percent: 100,
               barcode: src.barcode || it.ean || null, min_stock: m ? m.min_stock : null,
               last_price: p, supplier_sku: it.sku || null,
-              ...(m ? { image_front: m.image_front || null, image_back: m.image_back || null, image_side: m.image_side || null, image_thumb: m.image_thumb || null, is_us: !!m.is_us, is_collection: !!m.is_collection } : {}),
+              ...(m ? { image_front: m.image_front || null, image_back: m.image_back || null, image_side: m.image_side || null, image_thumb: m.image_thumb || null, is_us: !!m.is_us, sc_category: m.sc_category || null, is_collection: !!m.is_collection } : {}),
             }).select('id').single()
             if (e2) throw e2
             targetId = row.id
@@ -299,11 +299,16 @@ export default function Lieferung({ bottles, cats, rooms, locations, lookups, re
           <label className="fld"><span>Ort</span>
             <select value={locId} onChange={e => setLocId(e.target.value)} disabled={!roomId}>
               <option value="">{roomLocs.length === 0 ? '–' : '– wählen –'}</option>
-              {roomLocs.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+              {roomLocs.map(l => <option key={l.id} value={l.id}>{locLabel(l, bottles)}</option>)}
               {roomId && <option value="__new">+ Neuer Ort…</option>}
             </select>
           </label>
         </div>
+        {locId && locId !== '__new' && (() => {
+          const add = included.reduce((s, i) => s + Math.max(0, parseInt(i.quantity, 10) || 0), 0)
+          const t = capHint(locations.find(x => x.id === locId), bottles, add)
+          return t ? <div className={'cap-hint' + (t.startsWith('Achtung') ? ' warn' : '')}>{t}</div> : null
+        })()}
         {roomId === '__new' && <input placeholder="Name des neuen Raums" value={newRoom} onChange={e => setNewRoom(e.target.value)} />}
         {locId === '__new' && <input placeholder="Name des neuen Ortes, z. B. Kiste 5" value={newLoc} onChange={e => setNewLoc(e.target.value)} />}
 

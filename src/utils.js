@@ -3,7 +3,58 @@
 export const SIZES = [20, 30, 50, 100, 200, 350, 500, 700, 750, 1000, 1500, 1750]
 export const STATUS = { closed: 'Geschlossen', open: 'Offen', empty: 'Leer' }
 export const BUCKET = 'bottle-images'
-export const APP_VERSION = 'U32'
+export const APP_VERSION = 'U33'
+
+/* ---------- Rum-Kategorien nach dem Smuggler's-Cove-System ----------
+   Nur das System (die Kategorienamen). Die Zuordnung der einzelnen Rums ist eine eigene Einordnung nach
+   Destillationsart, Reifung und Herkunft, keine Abschrift einer Liste. */
+export const SC_GROUPS = [
+  ['Melasse / eingedampfter Zuckerrohrsaft', [
+    'Pot Still Unaged', 'Pot Still Lightly Aged', 'Pot Still Aged', 'Pot Still Long Aged',
+    'Blended Lightly Aged', 'Blended Aged', 'Blended Long Aged',
+    'Column Still Lightly Aged', 'Column Still Aged', 'Column Still Long Aged',
+    'Black Pot Still', 'Black Blended', 'Black Blended Overproof']],
+  ['Frischer Zuckerrohrsaft', [
+    'Cane Coffey Still Aged', 'Cane Pot Still Unaged', 'Cane Pot Still Aged',
+    'Cane AOC Martinique Rhum Agricole Blanc', 'Cane AOC Martinique Rhum Agricole Vieux', 'Cane AOC Martinique Rhum Agricole Long Aged',
+    'Pot Still Unaged Cachaça', 'Pot Still Aged Cachaça']],
+]
+export const SC_CATEGORIES = SC_GROUPS.flatMap(([, list]) => list)
+export const scCanon = s => {
+  const k = normKey(s)
+  return SC_CATEGORIES.find(c => normKey(c) === k) || null
+}
+export const isRumMain = name => /rum|rhum|cacha/i.test(String(name || ''))
+
+/* ---------- Kapazität von Orten (Kisten) ---------- */
+
+// Belegte Plätze: jede nicht leere Flasche zählt, egal ob offen oder geschlossen und egal welche Größe
+export const locUsed = (bottles, locId) =>
+  bottles.reduce((s, b) => (b.location_id === locId && b.status !== 'empty' ? s + (Number(b.quantity) || 0) : s), 0)
+
+export const locCap = l => (l && Number(l.capacity) > 0 ? Number(l.capacity) : null)
+
+// Für Auswahllisten: "Kiste 4 (3 frei)" / "(voll)" / "(2 zu viel)"; ohne Kapazität nur der Name
+export function locLabel(l, bottles) {
+  const cap = locCap(l)
+  if (!l || !cap) return l ? l.name : ''
+  const free = cap - locUsed(bottles, l.id)
+  return `${l.name} (${free > 0 ? `${free} frei` : free === 0 ? 'voll' : `${-free} zu viel`})`
+}
+
+// Hinweistext zum Ziel; add = Flaschen, die dazukommen sollen. Leer, wenn der Ort keine Kapazität hat.
+export function capHint(l, bottles, add = 0) {
+  const cap = locCap(l)
+  if (!cap) return ''
+  const used = locUsed(bottles, l.id)
+  const after = used + Math.max(0, add)
+  if (add > 0) {
+    return after > cap
+      ? `Achtung: „${l.name}“ wäre dann überfüllt (${after} Flaschen bei Platz für ${cap}).`
+      : `„${l.name}“: ${used} von ${cap} belegt, danach ${after} von ${cap}.`
+  }
+  return `„${l.name}“: ${used} von ${cap} belegt${cap - used > 0 ? `, ${cap - used} frei` : cap - used === 0 ? ', voll' : `, ${used - cap} zu viel`}.`
+}
 
 /* ---------- Bestand je Produkt (Mindestbestand) ---------- */
 

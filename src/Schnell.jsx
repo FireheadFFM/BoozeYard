@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from './supabase'
-import { BUCKET, STATUS, normKey, digitsOnly, codeVariants, lsGet, lsSet, resizeImage } from './utils'
+import { BUCKET, STATUS, normKey, digitsOnly, codeVariants, lsGet, lsSet, resizeImage, locLabel, capHint } from './utils'
 import { decodeFromFile, runAnalyze, aiToPrefill, ensureRoom, ensureLocation, ensureLookup, clearReorderFor } from './shared'
 
 /* ---------- Zwischenspeicher auf dem Handy (IndexedDB) ---------- */
@@ -109,6 +109,7 @@ function cardFromItem(it, preset) {
     size: ai.size_ml ? String(ai.size_ml) : '',
     vintage: ai.vintage || '',
     country, region,
+    sc_category: ai.sc_category || '',
     notes: ai.noteText || '',
     barcode: it.barcode || '',
     qty: preset.status === 'open' ? '1' : String(it.qty || 1),
@@ -463,6 +464,7 @@ export default function Schnell({ userId, bottles, cats, rooms, locations, looku
             is_collection: !!known?.is_collection,
             is_sample: false,
             is_us: !!known?.is_us,
+            sc_category: c.sc_category || known?.sc_category || null,
             barcode: c.barcode.trim() || null,
             notes: c.notes.trim() || null,
             min_stock: known?.min_stock ?? null,
@@ -728,11 +730,15 @@ export default function Schnell({ userId, bottles, cats, rooms, locations, looku
         <label className="fld"><span>Ort</span>
           <select value={preset.locId} onChange={e => setPreset({ ...preset, locId: e.target.value })} disabled={!preset.roomId}>
             <option value="">– kein Ort –</option>
-            {roomLocs.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+            {roomLocs.map(l => <option key={l.id} value={l.id}>{locLabel(l, bottles)}</option>)}
             {preset.roomId && <option value="__new">+ Neuer Ort…</option>}
           </select>
         </label>
       </div>
+      {preset.locId && preset.locId !== '__new' && (() => {
+        const t = capHint(locations.find(x => x.id === preset.locId), bottles, 0)
+        return t ? <div className="cap-hint">{t}</div> : null
+      })()}
       {preset.roomId === '__new' && <input placeholder="Name des neuen Raums" value={preset.newRoom} onChange={e => setPreset({ ...preset, newRoom: e.target.value })} />}
       {preset.locId === '__new' && <input placeholder="Name des neuen Ortes, z. B. Karton 3" value={preset.newLoc} onChange={e => setPreset({ ...preset, newLoc: e.target.value })} />}
 

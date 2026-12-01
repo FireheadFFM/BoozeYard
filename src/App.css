@@ -553,3 +553,35 @@ a.shown-item { text-decoration: none; }
 .pf-row { display: flex; flex-direction: column; gap: 3px; width: 100%; text-align: left; border: 1px solid #3d2c17; background: #1d140b; color: #f0e6d3; border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; }
 .pf-sub { font-size: 12px; color: #c9b38a; }
 .pf-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 3px; }
+
+/* U33: Einkaufs-Tab */
+.buy-tools { display: flex; gap: 8px; align-items: stretch; margin-bottom: 10px; }
+.buy-tools .us-filter { padding: 8px 12px; }
+.buy-view { display: flex; margin-left: auto; border: 1px solid #5a4528; border-radius: 10px; overflow: hidden; }
+.buy-view button { background: #1d140b; color: #c9b38a; border: 0; padding: 8px 12px; font-size: 12px; font-family: inherit; }
+.buy-view button.on { background: #2a1a08; color: #f0c96a; }
+.buy-us-check { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #b09060; margin: -4px 0 10px; }
+.buy-us-check input { width: auto; }
+.buy-sugg { border: 1px solid #3d2c17; background: #1d140b; border-radius: 10px; padding: 8px; margin-bottom: 12px; }
+.buy-sugg .hint { margin: 0 4px 6px; }
+.buy-sugg-row { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; width: 100%; text-align: left; border: 1px solid #3d2c17; background: #241608; color: #f0e6d3; border-radius: 8px; padding: 8px 10px; margin-bottom: 6px; font-family: inherit; }
+.buy-sugg-row .s-name { font-size: 14px; }
+.buy-sugg-row .s-sub { grid-column: 1; font-size: 12px; color: #b09060; }
+.buy-sugg-row .s-act { grid-column: 2; grid-row: 1 / span 2; align-self: center; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: #f0c96a; }
+.buy-compact { margin-bottom: 6px; }
+.buy-row { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; border: 1px solid #3a2810; background: #1a0f05; color: #f0e6d3; border-radius: 8px; padding: 9px 12px; font-family: inherit; font-size: 14px; }
+.buy-row.open { border-color: #c8891a; }
+.buy-row .b-qty { color: #f0c96a; min-width: 28px; }
+.buy-row .b-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.buy-row .b-arrow { color: #b09060; font-size: 11px; }
+.buy-compact .card.buy { margin-top: 6px; }
+
+/* U33: Kapazität */
+.chip.full { border-color: #c8891a; color: #f0c96a; }
+.chip.over { border-color: #b5482a; color: #ffb199; }
+.cap-bar { height: 8px; border-radius: 4px; background: #0f0a06; border: 1px solid #3a2810; overflow: hidden; margin: 4px 0; }
+.cap-bar-inner { height: 100%; background: #6a8f3a; }
+.cap-bar-inner.full { background: #c8891a; }
+.cap-bar-inner.over { background: #b5482a; }
+.cap-hint { font-size: 12px; color: #b09060; margin: 2px 0 6px; }
+.cap-hint.warn { color: #ffb199; }

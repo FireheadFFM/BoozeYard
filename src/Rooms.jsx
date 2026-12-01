@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { supabase } from './supabase'
 import { fmtLocCode } from './qr'
+import { locCap, locLabel } from './utils'
 
 // Nächster freier Name im Zielraum: "Kiste 2" -> "Kiste 7", wenn Kiste 2..6 schon belegt sind
 function freeName(name, taken) {
@@ -71,7 +72,7 @@ export default function Rooms({ bottles, rooms, locations, reload }) {
 
   /* ----- Ort ----- */
   function openLoc(l) {
-    setLocEdit(cur => (cur?.id === l.id ? null : { id: l.id, name: l.name, roomId: l.room_id, del: false, moveTo: '', defStatus: l.default_status || 'closed' }))
+    setLocEdit(cur => (cur?.id === l.id ? null : { id: l.id, name: l.name, roomId: l.room_id, del: false, moveTo: '', defStatus: l.default_status || 'closed', capacity: l.capacity ? String(l.capacity) : '' }))
   }
   function onTargetRoom(roomId) {
     const l = locations.find(x => x.id === locEdit.id)
@@ -87,6 +88,8 @@ export default function Rooms({ bottles, rooms, locations, reload }) {
     await run(async () => {
       const upd = { name, room_id: locEdit.roomId }
       if (locEdit.defStatus !== (l.default_status || 'closed')) upd.default_status = locEdit.defStatus
+      const capNew = parseInt(locEdit.capacity, 10) > 0 ? parseInt(locEdit.capacity, 10) : null
+      if (capNew !== (l.capacity || null)) upd.capacity = capNew
       must(await supabase.from('locations').update(upd).eq('id', l.id))
       if (locEdit.roomId !== l.room_id) must(await supabase.from('bottles').update({ room_id: locEdit.roomId }).eq('location_id', l.id))
       setLocEdit(null)
@@ -204,9 +207,9 @@ export default function Rooms({ bottles, rooms, locations, reload }) {
               {locs.length === 0 && <span className="muted">Keine Unterorte</span>}
               {locs.map(l => (
                 <button key={l.id} type="button"
-                  className={'chip chip-btn' + (sel[l.id] ? ' picked' : '') + (locEdit?.id === l.id ? ' open' : '')}
+                  className={'chip chip-btn' + (sel[l.id] ? ' picked' : '') + (locEdit?.id === l.id ? ' open' : '') + (locCap(l) && count(b => b.location_id === l.id) >= locCap(l) ? (count(b => b.location_id === l.id) > locCap(l) ? ' over' : ' full') : '')}
                   onClick={() => (batch ? setSel(s => ({ ...s, [l.id]: !s[l.id] })) : openLoc(l))}>
-                  {batch && <span className="box">{sel[l.id] ? '✓' : ''}</span>}{l.code != null && <span className="loc-nr">#{l.code}</span>}{l.name} · {count(b => b.location_id === l.id)}
+                  {batch && <span className="box">{sel[l.id] ? '✓' : ''}</span>}{l.code != null && <span className="loc-nr">#{l.code}</span>}{l.name} · {count(b => b.location_id === l.id)}{locCap(l) ? `/${locCap(l)}` : ''}
                 </button>
               ))}
             </div>
@@ -227,6 +230,20 @@ export default function Rooms({ bottles, rooms, locations, reload }) {
                       {rooms.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}
                     </select>
                   </div>
+                  <div className="fld"><span>Kapazität (Flaschen)</span>
+                    <input type="number" min="1" inputMode="numeric" placeholder="leer = unbegrenzt" value={locEdit.capacity} onChange={e => setLocEdit({ ...locEdit, capacity: e.target.value })} />
+                  </div>
+                  {(() => {
+                    const used = count(b => b.location_id === l.id)
+                    const cap = parseInt(locEdit.capacity, 10)
+                    if (!(cap > 0)) return <p className="hint">Aktuell {used} Flaschen hier. Mit einer Kapazität siehst du in der Liste, wann die Kiste voll ist. Offene und geschlossene Flaschen zählen je einen Platz.</p>
+                    return (
+                      <>
+                        <div className="cap-bar"><div className={'cap-bar-inner' + (used > cap ? ' over' : used === cap ? ' full' : '')} style={{ width: `${Math.min(100, Math.round(used / cap * 100))}%` }} /></div>
+                        <p className="hint">{used} von {cap} Plätzen belegt{used < cap ? `, ${cap - used} frei` : used === cap ? ', voll' : `, ${used - cap} zu viel`}.</p>
+                      </>
+                    )
+                  })()}
                   <div className="fld"><span>Neue Flaschen hier</span>
                     <select value={locEdit.defStatus} onChange={e => setLocEdit({ ...locEdit, defStatus: e.target.value })}>
                       <option value="closed">sind geschlossen (Standard)</option>
@@ -242,7 +259,7 @@ export default function Rooms({ bottles, rooms, locations, reload }) {
                       {nLoc > 0 && (
                         <select value={locEdit.moveTo} onChange={e => setLocEdit({ ...locEdit, moveTo: e.target.value })}>
                           <option value="">Im Raum bleiben, ohne Ort</option>
-                          {sameRoomLocs.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}
+                          {sameRoomLocs.map(x => <option key={x.id} value={x.id}>{locLabel(x, bottles)}</option>)}
                         </select>
                       )}
                       <button className="scan-btn" disabled={busy} onClick={deleteLoc}>Endgültig löschen</button>

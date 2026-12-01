@@ -7,8 +7,8 @@ const STATUS_BY_LABEL = Object.fromEntries(Object.entries(STATUS).map(([k, v]) =
 
 const HEADER = ['ID', 'Marke', 'Name', 'Hauptkategorie', 'Kategorie', 'ABV', 'Größe (ml)', 'Land', 'Region', 'Jahrgang',
   'Status', 'Anzahl', 'Füllstand %', 'Raum', 'Ort', 'Mindestbestand', 'Nachkaufen', 'Letzter Preis', 'Barcode',
-  'Sammlung', 'Sample', 'USA', 'Notizen']
-const WIDTHS = [38, 20, 28, 16, 18, 7, 11, 14, 16, 10, 12, 8, 11, 16, 16, 14, 11, 12, 16, 10, 8, 7, 30]
+  'Sammlung', 'Sample', 'USA', 'Smuggler\'s Cove', 'Notizen']
+const WIDTHS = [38, 20, 28, 16, 18, 7, 11, 14, 16, 10, 12, 8, 11, 16, 16, 14, 11, 12, 16, 10, 8, 7, 30, 30]
 
 const yn = b => (b ? 'Ja' : 'Nein')
 const norm = s => String(s ?? '').trim().toLowerCase()
@@ -37,7 +37,7 @@ export function buildRows({ bottles, cats, rooms, locations }) {
       b.country ?? '', b.region ?? '', b.vintage ?? '', STATUS[b.status] ?? b.status, b.quantity, b.fill_percent,
       roomById[b.room_id]?.name ?? '', locById[b.location_id]?.name ?? '', b.min_stock, yn(b.reorder),
       b.last_price === null || b.last_price === undefined ? null : Number(b.last_price), b.barcode ?? '',
-      yn(b.is_collection), yn(b.is_sample), yn(b.is_us), b.notes ?? '',
+      yn(b.is_collection), yn(b.is_sample), yn(b.is_us), b.sc_category ?? '', b.notes ?? '',
     ])
   }
   return rows
@@ -88,7 +88,7 @@ export function planImport(table, { bottles, cats, rooms, locations }) {
 
     for (const [label, key, conv, required] of [
       ['Marke', 'brand', toText, true], ['Name', 'name', toText, true], ['Land', 'country', toText],
-      ['Region', 'region', toText], ['Jahrgang', 'vintage', toText], ['Barcode', 'barcode', toText], ['Notizen', 'notes', toText],
+      ['Region', 'region', toText], ['Jahrgang', 'vintage', toText], ['Barcode', 'barcode', toText], ["Smuggler's Cove", 'sc_category', toText], ['Notizen', 'notes', toText],
     ]) {
       const raw = get(label)
       if (raw === undefined) continue

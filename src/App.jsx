@@ -3,10 +3,11 @@ import { supabase } from './supabase'
 import {
   SIZES, STATUS, BUCKET, APP_VERSION, fetchAll, lsGet, lsSet, abvLabel,
   digitsOnly, codeVariants, codeWarning, lookupBarcode,
-  productKey, stockGroups, pathsInUse,
+  productKey, stockGroups, pathsInUse, locLabel, capHint, SC_GROUPS, isRumMain,
 } from './utils'
 import { parsePlaceCode, parseLocCode, fmtLocCode } from './qr'
 import { splitEntry } from './split'
+import { makeMatcher, prepare } from './search'
 import { createDetector, pickCode, decodeFromFile, runAnalyze, ensureLookup, aiToPrefill, ensureRoom, ensureLocation, clearReorderFor, resizeCached, warmImage } from './shared'
 import Schnell from './Schnell'
 import Tasting from './Tasting'
@@ -480,7 +481,7 @@ function Main({ userId, onLogout }) {
             </div>
           </TabActive.Provider>
         )}
-        {!loading && tab === 'buy' && <Einkauf bottles={bottles} wishlist={wishlist} reload={loadAll} />}
+        {!loading && tab === 'buy' && <Einkauf bottles={bottles} wishlist={wishlist} cats={cats} thumbs={thumbs} reload={loadAll} />}
         {!loading && tab === 'admin' && (
           <Verwaltung key={adminKey} bottles={bottles} cats={cats} rooms={rooms} locations={locations} reload={loadAll} onEdit={id => { setTab('bottles'); setEditId(id) }} />
         )}
@@ -504,6 +505,7 @@ function BottleInfo({ b, thumb, place, cat, group, lastIn, onClose, onEdit, onGa
     ['Jahrgang', b.vintage],
     ['Land', b.country],
     ['Region / Stil', b.region],
+    ['Smuggler\'s Cove', b.sc_category],
     ['Status', `${STATUS[b.status]}${b.quantity > 1 ? ` · ×${b.quantity}` : ''}`],
     ['Ort', place],
     ['Letzter Preis', b.last_price !== null && b.last_price !== undefined ? eurFmt(b.last_price) : ''],
@@ -687,7 +689,7 @@ function BottleList({ bottles, cats, rooms, locations, thumbs, lastIn = {}, plac
   }
 
   const filtered = useMemo(() => {
-    const terms = q.toLowerCase().split(/\s+/).filter(Boolean)
+    const match = makeMatcher(q)
     const list = bottles.filter(b => {
       const sub = catById[b.category_id]
       const main = mainOf(b)
@@ -697,11 +699,10 @@ function BottleList({ bottles, cats, rooms, locations, thumbs, lastIn = {}, plac
       if (placeMode && !status && b.status === 'empty') return false
       if (roomId && b.room_id !== roomId) return false
       if (locId && b.location_id !== locId) return false
-      if (terms.length) {
-        const hay = [b.brand, b.name, b.vintage, b.country, b.region, b.notes, b.barcode,
-          sub?.name, main?.name, roomById[b.room_id]?.name, locById[b.location_id]?.name]
-          .filter(Boolean).join(' ').toLowerCase()
-        if (!terms.every(t => hay.includes(t))) return false
+      if (match) {
+        const p = prepare([b.brand, b.name, b.vintage, b.country, b.region, b.notes, b.barcode,
+          sub?.name, main?.name, b.sc_category, roomById[b.room_id]?.name, locById[b.location_id]?.name])
+        if (!match(p)) return false
       }
       return true
     })
@@ -973,9 +974,14 @@ function BottleList({ bottles, cats, rooms, locations, thumbs, lastIn = {}, plac
               {mvRoom && (
                 <select value={mvLoc} onChange={e => setMvLoc(e.target.value)}>
                   <option value="">– kein Ort –</option>
-                  {locations.filter(l => l.room_id === mvRoom).map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+                  {locations.filter(l => l.room_id === mvRoom).map(l => <option key={l.id} value={l.id}>{locLabel(l, bottles)}</option>)}
                 </select>
               )}
+              {mvLoc && locById[mvLoc]?.capacity > 0 && (() => {
+                const add = bottles.reduce((s, x) => (sel.has(x.id) && x.status !== 'empty' && x.location_id !== mvLoc ? s + (Number(x.quantity) || 0) : s), 0)
+                const t = capHint(locById[mvLoc], bottles, add)
+                return <div className={'cap-hint' + (t.startsWith('Achtung') ? ' warn' : '')}>{t}</div>
+              })()}
               <button type="button" className="primary" disabled={!mvRoom || mvBusy} onClick={moveSelected}>
                 {mvBusy ? 'Verschiebt…' : `${sel.size} ${sel.size === 1 ? 'Eintrag' : 'Einträge'} verschieben`}
               </button>
@@ -1007,7 +1013,7 @@ function BottleList({ bottles, cats, rooms, locations, thumbs, lastIn = {}, plac
               <label className="fld"><span>Ort</span>
                 <select value={openAsk.locId} onChange={e => setOpenAsk({ ...openAsk, locId: e.target.value })} disabled={!openAsk.roomId || ols.length === 0}>
                   <option value="">{ols.length === 0 ? '–' : '– kein Ort –'}</option>
-                  {ols.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+                  {ols.map(l => <option key={l.id} value={l.id}>{locLabel(l, bottles)}</option>)}
                 </select>
               </label>
               <button className="save-btn" onClick={confirmOpen}>Öffnen und dorthin stellen</button>
@@ -1205,6 +1211,7 @@ function BottleList({ bottles, cats, rooms, locations, thumbs, lastIn = {}, plac
                 {b.is_collection && <span className="tag">Sammlung</span>}
                 {b.is_sample && <span className="tag">Sample</span>}
                 {b.is_us && <span className="tag us">🇺🇸 USA</span>}
+                {b.sc_category && <span className="tag" title="Smuggler's-Cove-Kategorie">{b.sc_category}</span>}
                 {showLow && <span className="tag warn">Unter Mindestbestand ({g.closed}/{g.min})</span>}
                 <button type="button" className={'tag tag-btn' + (b.reorder ? ' on' : '')} onClick={() => toggleReorder(b)}>{b.reorder ? 'Vorgemerkt ✓' : '+ Nachkaufen'}</button>
               </div>
@@ -1568,6 +1575,7 @@ function initialForm(bottle, prefill, cats, series = { roomId: '', locId: '' }) 
     is_collection: !!src.is_collection,
     is_sample: edit ? bottle.is_sample : false,
     is_us: !!src.is_us,
+    sc_category: src.sc_category || '',
     is_purchase: false,
     min_stock: src.min_stock === null || src.min_stock === undefined ? '' : String(src.min_stock),
     reorder: edit ? !!bottle.reorder : false,
@@ -1895,6 +1903,7 @@ function BottleForm({ userId, bottle, prefill, cats, rooms, locations, lookups, 
         is_collection: f.is_collection,
         is_sample: f.is_sample,
         is_us: !!f.is_us,
+        sc_category: f.sc_category || null,
         barcode: f.barcode.trim() || null,
         notes: f.notes.trim() || null,
         min_stock: f.min_stock === '' ? null : parseInt(f.min_stock, 10),
@@ -2120,10 +2129,17 @@ function BottleForm({ userId, bottle, prefill, cats, rooms, locations, lookups, 
           })
         }}>
           <option value="">{roomLocs.length > 0 ? 'Ort wählen *' : '– kein Ort –'}</option>
-          {roomLocs.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+          {roomLocs.map(l => <option key={l.id} value={l.id}>{locLabel(l, bottles)}</option>)}
           <option value="__new">+ Neuer Ort…</option>
         </select>
       )}
+      {locValid && f.status !== 'empty' && (() => {
+        const l = locations.find(x => x.id === f.locId)
+        const qty = Math.max(0, parseInt(f.quantity, 10) || 0)
+        const already = edit && bottle?.location_id === f.locId && bottle?.status !== 'empty' ? Number(bottle.quantity) || 0 : 0
+        const t = capHint(l, bottles, Math.max(0, qty - already))
+        return t ? <div className={'cap-hint' + (t.startsWith('Achtung') ? ' warn' : '')}>{t}</div> : null
+      })()}
       {f.locId === '__new' && <input placeholder="Name des neuen Ortes, z. B. Kiste 4" value={f.newLoc} onChange={e => set('newLoc', e.target.value)} />}
 
       {zoomIdx !== null && zoomList.length > 0 && (
@@ -2157,6 +2173,16 @@ function BottleForm({ userId, bottle, prefill, cats, rooms, locations, lookups, 
       <input placeholder="Letzter Einkaufspreis in € (optional)" inputMode="decimal" value={f.last_price} onChange={e => set('last_price', e.target.value)} />
       <input placeholder="Notizen (optional)" value={f.notes} onChange={e => set('notes', e.target.value)} />
 
+      {(isRumMain(cats.find(c => c.id === f.mainId)?.name) || f.sc_category) && (
+        <label className="fld"><span>Smuggler's-Cove-Kategorie (Rum)</span>
+          <select value={f.sc_category} onChange={e => set('sc_category', e.target.value)}>
+            <option value="">– keine / unbekannt –</option>
+            {SC_GROUPS.map(([g, list]) => (
+              <optgroup key={g} label={g}>{list.map(c => <option key={c} value={c}>{c}</option>)}</optgroup>
+            ))}
+          </select>
+        </label>
+      )}
       <label className="check"><input type="checkbox" checked={f.reorder} onChange={e => set('reorder', e.target.checked)} /> Zum Nachkaufen vormerken</label>
       <label className="check"><input type="checkbox" checked={f.is_collection} onChange={e => set('is_collection', e.target.checked)} /> Gehört zur Sammlung</label>
       <label className="check"><input type="checkbox" checked={f.is_sample} onChange={e => set('is_sample', e.target.checked)} /> Gratis-Muster (Sample)</label>
@@ -2180,9 +2206,13 @@ function BottleForm({ userId, bottle, prefill, cats, rooms, locations, lookups, 
             </select>
             <select value={split.locId} disabled={!split.roomId} onChange={e => setSplit(sp => ({ ...sp, locId: e.target.value }))}>
               <option value="">– ohne Ort –</option>
-              {locations.filter(l => l.room_id === split.roomId).map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+              {locations.filter(l => l.room_id === split.roomId).map(l => <option key={l.id} value={l.id}>{locLabel(l, bottles)}</option>)}
             </select>
           </div>
+          {split.locId && (() => {
+            const t = capHint(locations.find(l => l.id === split.locId), bottles, Number(split.n) || 0)
+            return t ? <div className={'cap-hint' + (t.startsWith('Achtung') ? ' warn' : '')}>{t}</div> : null
+          })()}
           <button type="button" className="scan-btn" disabled={splitBusy || !split.roomId} onClick={doSplit}>
             {splitBusy ? 'Verschiebt…' : `${split.n} von ${bottle.quantity} nach ${split.roomId ? placeText(split.roomId, split.locId) : '…'} verschieben`}
           </button>

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { productKey } from './utils'
+import { productKey, isRumMain } from './utils'
 
 // Datenqualität: findet Einträge mit fehlenden oder ungenauen Angaben
 const CHECKS = [
@@ -10,6 +10,7 @@ const CHECKS = [
   ['place', 'Ort fehlt'],
   ['dup', 'Mögliche Dublette (gleiches Produkt, gleicher Ort)'],
   ['odd', 'Auffälliger Wert (Alkohol / Größe)'],
+  ['sc', 'Rum ohne Smuggler\'s-Cove-Kategorie'],
 ]
 const norm = s => String(s || '').trim().toLowerCase()
 
@@ -36,6 +37,7 @@ export default function Pruefen({ bottles, cats, rooms, locations, onEdit }) {
       const needAbv = sub ? sub.abv_required !== false && main?.abv_required !== false : true
       if (needAbv && (b.abv === null || b.abv === undefined)) probs.push('abv')
       if (needAbv && !norm(b.country)) probs.push('country')
+      if (isRumMain(main?.name) && !b.sc_category) probs.push('sc')
       if (!b.image_front) probs.push('photo')
       if (!b.room_id || !b.location_id) probs.push('place')
       if (dupCount.get(`${productKey(b)}|${b.room_id || ''}|${b.location_id || ''}|${b.status}`) > 1) probs.push('dup')
@@ -56,7 +58,7 @@ export default function Pruefen({ bottles, cats, rooms, locations, onEdit }) {
   const counts = Object.fromEntries(CHECKS.map(([k]) => [k, rows.filter(r => r.probs.includes(k)).length]))
   const shown = filter ? rows.filter(r => r.probs.includes(filter)) : rows
   const label = Object.fromEntries(CHECKS.map(([k, l]) => [k, l]))
-  const short = { sonstige: 'Kategorie ungenau', abv: 'ohne Alkohol %', country: 'ohne Land', photo: 'ohne Foto', place: 'ohne Ort', dup: 'Dublette?', odd: 'auffälliger Wert' }
+  const short = { sonstige: 'Kategorie ungenau', abv: 'ohne Alkohol %', country: 'ohne Land', photo: 'ohne Foto', place: 'ohne Ort', dup: 'Dublette?', odd: 'auffälliger Wert', sc: 'ohne SC-Kategorie' }
 
   return (
     <div className="panel pruefen">

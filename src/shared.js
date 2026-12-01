@@ -1,5 +1,5 @@
 import { supabase } from './supabase'
-import { resizeImage, blobToBase64, productKey } from './utils'
+import { resizeImage, blobToBase64, productKey, scCanon } from './utils'
 import { parsePlaceCode } from './qr'
 import { sameWords } from './tastingUtils'
 
@@ -149,6 +149,10 @@ export function aiToPrefill(r, cats, lookups) {
     if (known) data.region = known.name
     else { data.region = '__new'; data.newRegion = r.region }
     filled.push('Region / Stil')
+  }
+  if (r.sc_category) {
+    const sc = scCanon(r.sc_category)
+    if (sc) { data.sc_category = sc; filled.push('Smuggler\'s-Cove-Kategorie') }
   }
   if (r.notes) data.noteText = r.notes
   return { data, filled }
