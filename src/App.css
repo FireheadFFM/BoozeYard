@@ -577,8 +577,8 @@ a.shown-item { text-decoration: none; }
 .buy-compact .card.buy { margin-top: 6px; }
 
 /* U33: Kapazität */
-.chip.full { border-color: #c8891a; color: #f0c96a; }
-.chip.over { border-color: #b5482a; color: #ffb199; }
+.chip.full { background: #6b4a12; color: #ffe9b0; }
+.chip.over { background: #7a2e18; color: #ffd9cc; }
 .cap-bar { height: 8px; border-radius: 4px; background: #0f0a06; border: 1px solid #3a2810; overflow: hidden; margin: 4px 0; }
 .cap-bar-inner { height: 100%; background: #6a8f3a; }
 .cap-bar-inner.full { background: #c8891a; }

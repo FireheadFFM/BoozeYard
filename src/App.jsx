@@ -3,7 +3,7 @@ import { supabase } from './supabase'
 import {
   SIZES, STATUS, BUCKET, APP_VERSION, fetchAll, lsGet, lsSet, abvLabel,
   digitsOnly, codeVariants, codeWarning, lookupBarcode,
-  productKey, stockGroups, pathsInUse, locLabel, capHint, SC_GROUPS, isRumMain, aliasTerms, setAliases,
+  productKey, productCore, brandCanon, tidy, stockGroups, pathsInUse, locLabel, capHint, SC_GROUPS, isRumMain, aliasTerms, setAliases,
 } from './utils'
 import { parsePlaceCode, parseLocCode, fmtLocCode } from './qr'
 import { splitEntry } from './split'
@@ -583,6 +583,8 @@ function BottleList({ bottles, cats, rooms, locations, thumbs, lastIn = {}, plac
   const [undoAsk, setUndoAsk] = useState(null)     // { b, cands }: zu welchem Stapel zurück
   const [mergeAsk, setMergeAsk] = useState(null)     // { keepId }: Einträge zusammenführen
   const [mergeBusy, setMergeBusy] = useState(false)
+  const [sameAsk, setSameAsk] = useState(null)         // { scope }: markierte Einträge als gleiches Produkt gleichsetzen
+  const [sameBusy, setSameBusy] = useState(false)
   const [openGroups, setOpenGroups] = useState(() => new Map())   // Produktkarten: Schlüssel -> von Hand auf-/zugeklappt
   const [placeMode, setPlaceMode] = useState(false) // Orts-Ansicht (aus QR-Code): leere Flaschen ausgeblendet
   useEffect(() => { setLimit(60) }, [q, catId, status, usOnly, roomId, locId, sortBy])
@@ -627,6 +629,36 @@ function BottleList({ bottles, cats, rooms, locations, thumbs, lastIn = {}, plac
     const rank = { closed: 0, open: 1, empty: 2 }
     const best = [...list].sort((a, b) => rank[a.status] - rank[b.status] || (b.image_front ? 1 : 0) - (a.image_front ? 1 : 0) || b.quantity - a.quantity)[0]
     setMergeAsk({ keepId: best.id })
+  }
+  // ----- Gleichsetzen: bündelt Schreibweisen als ein Produkt, Orte und Mengen bleiben unverändert -----
+  const sameVariants = () => {
+    const m = new Map()
+    for (const b of selected()) { const k = productCore(b.brand, b.name); if (!m.has(k)) m.set(k, { brand: b.brand || '', name: b.name || '', n: 0 }); m.get(k).n += 1 }
+    return [...m.values()]
+  }
+  function startSame() {
+    const v = sameVariants()
+    if (v.length < 2) return
+    const sameName = new Set(v.map(x => tidy(x.name))).size === 1 && new Set(v.map(x => brandCanon(x.brand))).size > 1
+    setSameAsk({ scope: sameName ? 'brand' : 'product', canBrand: sameName })
+  }
+  async function doSame() {
+    const v = sameVariants()
+    const brandScope = sameAsk.canBrand && sameAsk.scope === 'brand'
+    const reps = brandScope ? [...new Map(v.map(x => [brandCanon(x.brand), x])).values()] : v
+    if (reps.length < 2) return setSameAsk(null)
+    const keyOf = x => brandScope ? tidy(x.brand) : `${tidy(x.brand)}|${tidy(x.name)}`
+    const labOf = x => brandScope ? x.brand : `${x.brand} ${x.name}`.trim()
+    const rows = reps.slice(1).map(x => ({ kind: brandScope ? 'brand' : 'product', a_key: keyOf(reps[0]), b_key: keyOf(x), a_label: labOf(reps[0]), b_label: labOf(x), same: true }))
+    setSameBusy(true); setMsg('')
+    const { error } = await supabase.from('product_aliases').insert(rows)
+    if (error) { setSameBusy(false); return setMsg('Gleichsetzen nicht möglich: ' + error.message + ' (Datenbank-Update 14 ausgeführt?)') }
+    const res = await fetchAll(() => supabase.from('product_aliases').select('*').order('created_at').order('id'))
+    setAliases(res.error ? [] : (res.data || []))
+    setSameBusy(false); setSameAsk(null)
+    endSelect()
+    await reload()
+    setMoved(brandScope ? `${rows.length + 1} Marken gelten jetzt als gleich (${reps.map(labOf).join(' = ')}).` : `${reps.length} Schreibweisen gelten jetzt als ein Produkt.`)
   }
   function mergePlan(keep, others) {
     if (others.some(o => o.status === 'open')) return { error: 'Offene Flaschen haben jeweils einen eigenen Füllstand und lassen sich nicht zusammenführen. Bitte nur geschlossene und leere Einträge wählen.' }
@@ -966,6 +998,7 @@ function BottleList({ bottles, cats, rooms, locations, thumbs, lastIn = {}, plac
             <button type="button" disabled={sel.size === 0} onClick={() => setSel(new Set())}>Keine</button>
             <button type="button" className="primary" disabled={sel.size === 0} onClick={() => setMvOpen(v => !v)}>Verschieben…</button>
             <button type="button" className="primary" disabled={sel.size < 2} onClick={startMerge}>Zusammenführen…</button>
+            <button type="button" className="primary" disabled={sel.size < 2 || sameVariants().length < 2} onClick={startSame} title="Schreibweisen als dasselbe Produkt behandeln, Orte bleiben">Gleichsetzen…</button>
           </div>
           {mvOpen && sel.size > 0 && (
             <div className="sel-move">
@@ -1075,6 +1108,34 @@ function BottleList({ bottles, cats, rooms, locations, thumbs, lastIn = {}, plac
                 )}
               <button className="save-btn" disabled={!!plan.error || mergeBusy} onClick={doMerge}>{mergeBusy ? 'Führt zusammen…' : 'Zusammenführen'}</button>
               <button className="link-back" disabled={mergeBusy} onClick={() => setMergeAsk(null)}>Abbrechen</button>
+            </div>
+          </div>
+        )
+      })()}
+      {sameAsk && (() => {
+        const v = sameVariants()
+        const list = selected()
+        const sizeDiffers = new Set(list.map(b => `${b.size_ml ?? ''}|${b.abv ?? ''}`)).size > 1
+        return (
+          <div className="ask-back" onClick={() => !sameBusy && setSameAsk(null)}>
+            <div className="ask-card" onClick={e => e.stopPropagation()}>
+              <h3>Als dasselbe Produkt gleichsetzen</h3>
+              <p>Diese Schreibweisen gelten künftig als ein Produkt:</p>
+              <div className="ask-reserve">
+                {v.map(x => <div key={x.brand + x.name} className="qr-row"><span><b>{x.brand} {x.name}</b> ({x.n} {x.n === 1 ? 'Eintrag' : 'Einträge'})</span></div>)}
+              </div>
+              {sameAsk.canBrand && (
+                <div className="ask-reserve">
+                  <label className="qr-row"><input type="radio" name="scope" checked={sameAsk.scope === 'brand'} onChange={() => setSameAsk({ ...sameAsk, scope: 'brand' })} /><span><b>Ganze Marke</b>: auch alle anderen Produkte dieser Marken, z. B. Xaymaca</span></label>
+                  <label className="qr-row"><input type="radio" name="scope" checked={sameAsk.scope === 'product'} onChange={() => setSameAsk({ ...sameAsk, scope: 'product' })} /><span><b>Nur dieses Produkt</b></span></label>
+                </div>
+              )}
+              <div className="hint need-t">
+                Orte, Mengen und Einträge bleiben unverändert. In Bestandsliste, Suche, Einkauf und Chat erscheinen sie als ein Produkt.
+                {sizeDiffers ? ' Achtung: Größe oder Alkohol unterscheiden sich, deshalb bleiben sie in der Liste getrennte Karten, bis die Angaben gleich sind.' : ''}
+              </div>
+              <button className="save-btn" disabled={sameBusy} onClick={doSame}>{sameBusy ? 'Speichert…' : 'Gleichsetzen'}</button>
+              <button className="link-back" disabled={sameBusy} onClick={() => setSameAsk(null)}>Abbrechen</button>
             </div>
           </div>
         )

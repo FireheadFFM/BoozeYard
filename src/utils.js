@@ -3,7 +3,7 @@
 export const SIZES = [20, 30, 50, 100, 200, 350, 500, 700, 750, 1000, 1500, 1750]
 export const STATUS = { closed: 'Geschlossen', open: 'Offen', empty: 'Leer' }
 export const BUCKET = 'bottle-images'
-export const APP_VERSION = 'U36'
+export const APP_VERSION = 'U37'
 
 /* ---------- Rum-Kategorien nach dem Smuggler's-Cove-System ----------
    Nur das System (die Kategorienamen). Die Zuordnung der einzelnen Rums ist eine eigene Einordnung nach
