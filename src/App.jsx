@@ -746,6 +746,10 @@ function BottleList({ bottles, cats, rooms, locations, thumbs, lastIn = {}, plac
   }, [bottles, q, catId, status, usOnly, roomId, locId, catById, roomById, locById, sortBy, lastIn, placeMode])
 
   const total = filtered.reduce((s, b) => s + (b.status === 'empty' ? 0 : b.quantity), 0)
+  // Aufteilung der Zählzeile: Flaschen geschlossen / offen, dazu Anzahl leerer Einträge (nur wenn sichtbar)
+  const nClosed = filtered.reduce((s, b) => s + (b.status === 'closed' ? (Number(b.quantity) || 0) : 0), 0)
+  const nOpen = filtered.reduce((s, b) => s + (b.status === 'open' ? (Number(b.quantity) || 0) : 0), 0)
+  const nEmpty = filtered.filter(b => b.status === 'empty').length
   const roomLocs = locations.filter(l => l.room_id === roomId)
 
   // Produktkarten: ein Produkt mit mehreren Einträgen (z. B. in mehreren Kisten) erscheint als eine Karte
@@ -981,7 +985,11 @@ function BottleList({ bottles, cats, rooms, locations, thumbs, lastIn = {}, plac
             <option value="recent">Sortierung: Zuletzt erfasst</option>
           </select>
         </div>
-        <div className="count">{filtered.length} Einträge · {total} Flaschen</div>
+        <div className="count">
+          {filtered.length} Einträge · {total} Flaschen
+          {total > 0 && <> · {nClosed} geschlossen · {nOpen} offen</>}
+          {nEmpty > 0 && <> · {nEmpty} leer</>}
+        </div>
         <div className="sel-toggle">
           {!selMode && <button type="button" className="ghost" onClick={() => { setSelMode(true); setMoved('') }}>Mehrere auswählen</button>}
           {selMode && <button type="button" className="ghost" onClick={endSelect}>Auswahl beenden</button>}
