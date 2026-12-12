@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from './supabase'
 import { BUCKET, STATUS, productCore, looseKey, digitsOnly, codeVariants, lsGet, lsSet, resizeImage, locLabel, capHint } from './utils'
 import { decodeFromFile, runAnalyze, aiToPrefill, ensureRoom, ensureLocation, ensureLookup, clearReorderFor } from './shared'
+import FillSlider, { snapFill } from './FillSlider'
 
 /* ---------- Zwischenspeicher auf dem Handy (IndexedDB) ---------- */
 // Damit ein Neuladen der App angefangene Fotos nicht vernichtet.
@@ -50,8 +51,11 @@ async function idbDel(key) {
 
 /* ---------- Hilfen ---------- */
 
-const SLOT_LIST = [['front', 'Vorderseite', true], ['back', 'Rückseite (Barcode)', true], ['side', 'Seite / Hals', false]]
-const FILLS = [100, 90, 75, 50, 25, 10]
+// Etiketten-Fotos (werden beim Eintrag gespeichert)
+const SLOT_LIST = [['front', 'Vorderseite', true], ['back', 'Rückseite (Barcode)', true], ['side', 'Weiteres Etikett', false]]
+// Füllstandsfoto (nur offene Flaschen): dient nur der KI-Schätzung und wird nicht am Eintrag gespeichert
+const FILL_SLOT = 'fill'
+const PREP_SLOTS = [...SLOT_LIST.map(x => x[0]), FILL_SLOT]
 const PARALLEL = 3
 let counter = 0
 const newId = () => `q${Date.now()}_${counter++}`
@@ -95,6 +99,16 @@ function missing(c) {
   return m
 }
 
+// Füllstand einer Flasche: von Hand gesetzter Wert vor KI-Schätzung vor Wert der Runde
+function fillOf(it, preset) {
+  if (it.fill !== null && it.fill !== undefined) return it.fill
+  const g = snapFill(it.ai?.fill_percent)
+  return g !== null && it.ai?.fill_percent !== null && it.ai?.fill_percent !== undefined ? g : preset.fill
+}
+function fillIsGuess(it) {
+  return (it.fill === null || it.fill === undefined) && it.ai?.fill_percent !== null && it.ai?.fill_percent !== undefined && snapFill(it.ai.fill_percent) !== null
+}
+
 function cardFromItem(it, preset) {
   const ai = it.ai || {}
   const country = ai.country === '__new' ? (ai.newCountry || '') : (ai.country || '')
@@ -114,11 +128,11 @@ function cardFromItem(it, preset) {
     barcode: it.barcode || '',
     qty: preset.status === 'open' ? '1' : String(it.qty || 1),
     bstatus: preset.status,
-    fill: preset.fill,
+    fill: fillOf(it, preset),
     include: true,
     mode: 'new',
     big: false,
-    guess: { catId: !!ai.category_id, country: !!country, region: !!region },
+    guess: { catId: !!ai.category_id, country: !!country, region: !!region, fill: fillIsGuess(it) },
     err: it.state === 'error' ? it.err : '',
   }
 }
@@ -141,6 +155,7 @@ export default function Schnell({ userId, bottles, cats, rooms, locations, looku
   const [draft, setDraft] = useState({})            // { front, back, side } als Dateien
   const [draftUrls, setDraftUrls] = useState({})
   const [draftQty, setDraftQty] = useState(1)
+  const [draftFill, setDraftFill] = useState(null)   // Füllstand dieser Flasche von Hand gesetzt (sonst KI-Schätzung bzw. Wert der Runde)
   const [saved, setSaved] = useState(null)          // gefundener Zwischenstand
   const [cards, setCards] = useState([])
   const [busy, setBusy] = useState(false)
@@ -187,10 +202,11 @@ export default function Schnell({ userId, bottles, cats, rooms, locations, looku
   async function analyzeItem(it) {
     try {
       const files = [it.blobs.front, it.blobs.back, it.blobs.side].filter(Boolean)
+      const fillBlob = preset.status === 'open' ? (it.blobs[FILL_SLOT] || null) : null
       const barcodeP = (async () => {
         try { return (await decodeFromFile(it.blobs.back)) || (await decodeFromFile(it.blobs.front)) } catch { return null }
       })()
-      const [code, r] = await Promise.all([barcodeP, runAnalyze(files, cats, lookups)])
+      const [code, r] = await Promise.all([barcodeP, runAnalyze(files, cats, lookups, fillBlob)])
       const { data } = aiToPrefill(r, cats, lookups)
       patch(it.id, { state: 'done', barcode: code ? digitsOnly(code) : '', ai: data, err: '' })
     } catch (e) {
@@ -224,7 +240,7 @@ export default function Schnell({ userId, bottles, cats, rooms, locations, looku
 
   async function prepareItem(it) {
     try {
-      const entries = await Promise.all(SLOT_LIST.filter(([slot]) => it.files?.[slot]).map(async ([slot]) => [slot, await resizeImage(it.files[slot], 1800, 0.85)]))
+      const entries = await Promise.all(PREP_SLOTS.filter(slot => it.files?.[slot]).map(async slot => [slot, await resizeImage(it.files[slot], 1800, 0.85)]))
       setItems(list => list.map(x => (x.id === it.id ? { ...x, blobs: Object.fromEntries(entries), files: null, state: 'queued' } : x)))
     } catch (e) {
       setItems(list => list.map(x => (x.id === it.id ? { ...x, state: 'error', err: 'Foto konnte nicht verarbeitet werden: ' + (e.message || e) } : x)))
@@ -251,7 +267,8 @@ export default function Schnell({ userId, bottles, cats, rooms, locations, looku
     const groups = []
     for (const it of list) {
       const c = cardFromItem(it, preset)
-      const key = it.barcode || (c.brand && c.name ? `n:${productCore(c.brand, c.name)}:${c.size}` : '')
+      const base = it.barcode || (c.brand && c.name ? `n:${productCore(c.brand, c.name)}:${c.size}` : '')
+      const key = base && preset.status === 'open' ? `${base}|f${c.fill}` : base   // offene Flaschen mit verschiedenem Füllstand bleiben getrennt
       const g = key ? groups.find(x => x.key === key) : null
       if (g) { g.card.members.push(it); g.card.qty = String(g.card.members.reduce((n, m) => n + (preset.status === 'open' ? 1 : (m.qty || 1)), 0)) } else groups.push({ key, card: c })
     }
@@ -279,7 +296,7 @@ export default function Schnell({ userId, bottles, cats, rooms, locations, looku
     if (!saved) return
     if (saved.preset) setPreset(p => ({ ...p, ...saved.preset }))
     setItems(saved.items.map(s => ({
-      id: s.id, blobs: s.blobs, qty: s.qty || 1,
+      id: s.id, blobs: s.blobs, qty: s.qty || 1, fill: s.fill ?? null,
       urls: Object.fromEntries(Object.entries(s.blobs).map(([k, b]) => [k, URL.createObjectURL(b)])),
       state: 'queued', err: '', barcode: '', ai: null,
     })))
@@ -305,13 +322,14 @@ export default function Schnell({ userId, bottles, cats, rooms, locations, looku
     setDraft({})
     setDraftUrls({})
     setDraftQty(1)
+    setDraftFill(null)
   }
 
   const draftReady = !!(draft.front && draft.back)
-  const draftAny = !!(draft.front || draft.back || draft.side)
+  const draftAny = !!(draft.front || draft.back || draft.side || draft[FILL_SLOT])
 
   async function persist(list, p = preset) {
-    await idbPut(storeKey, { preset: p, items: list.filter(i => i.blobs).map(i => ({ id: i.id, blobs: i.blobs, qty: i.qty || 1 })) })
+    await idbPut(storeKey, { preset: p, items: list.filter(i => i.blobs).map(i => ({ id: i.id, blobs: i.blobs, qty: i.qty || 1, fill: i.fill ?? null })) })
   }
 
   // Speichert sofort (ohne Wartezeit); Verkleinern, Auswertung und Zwischenspeichern laufen im Hintergrund
@@ -322,11 +340,13 @@ export default function Schnell({ userId, bottles, cats, rooms, locations, looku
       urls: { ...draftUrls },                 // Vorschau-Adressen werden weiterverwendet
       state: 'preparing', err: '', barcode: '', ai: null,
       qty: preset.status === 'open' ? 1 : draftQty,
+      fill: preset.status === 'open' ? draftFill : null,
     }
     setItems(list => [...list, it])
     setDraft({})
     setDraftUrls({})
     setDraftQty(1)
+    setDraftFill(null)
     return true
   }
 
@@ -550,7 +570,7 @@ export default function Schnell({ userId, bottles, cats, rooms, locations, looku
     return (
       <div className="form">
         <h3 className="sec">Flaschen prüfen</h3>
-        <div className="hint">Ziel: <b>{place}</b> · {preset.status === 'open' ? `offen, Füllstand ${preset.fill} %` : 'geschlossen'}. Gelb markierte Angaben sind KI-Vorschläge aus Fachwissen, rot umrandete Felder fehlen noch.</div>
+        <div className="hint">Ziel: <b>{place}</b> · {preset.status === 'open' ? 'offen' : 'geschlossen'}. Gelb markierte Angaben sind KI-Vorschläge aus Fachwissen oder Foto, rot umrandete Felder fehlen noch.</div>
         <div className="count">{includedCards.length} von {cards.length} Karten ausgewählt · {includedCards.reduce((s, c) => s + (parseInt(c.qty, 10) || 1), 0)} Flaschen</div>
 
         {cards.map(c => {
@@ -600,15 +620,16 @@ export default function Schnell({ userId, bottles, cats, rooms, locations, looku
                         {Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                       </select>
                     </label>
-                    {c.bstatus === 'open'
-                      ? <label className="fld"><span>Füllstand</span>
-                        <select value={c.fill} onChange={e => setCard(c.cid, { fill: Number(e.target.value) })}>
-                          {[...new Set([...FILLS, Number(c.fill)])].sort((a, b) => b - a).map(v => <option key={v} value={v}>{v} %</option>)}
-                        </select>
-                      </label>
-                      : <label className="fld"><span>Barcode</span><input inputMode="numeric" value={c.barcode} onChange={e => setCard(c.cid, { barcode: e.target.value })} /></label>}
+                    {c.bstatus !== 'open' && <label className="fld"><span>Barcode</span><input inputMode="numeric" value={c.barcode} onChange={e => setCard(c.cid, { barcode: e.target.value })} /></label>}
                   </div>
-                  {c.bstatus === 'open' && <label className="fld"><span>Barcode</span><input inputMode="numeric" value={c.barcode} onChange={e => setCard(c.cid, { barcode: e.target.value })} /></label>}
+                  {c.bstatus === 'open' && (
+                    <>
+                      <div className="fld"><span>Füllstand</span>
+                        <FillSlider value={c.fill} guess={!!c.guess.fill} onChange={v => setCard(c.cid, { fill: v, guess: { ...c.guess, fill: false } })} />
+                      </div>
+                      <label className="fld"><span>Barcode</span><input inputMode="numeric" value={c.barcode} onChange={e => setCard(c.cid, { barcode: e.target.value })} /></label>
+                    </>
+                  )}
 
                   {cands.length > 0 && (
                     <>
@@ -655,7 +676,7 @@ export default function Schnell({ userId, bottles, cats, rooms, locations, looku
     return (
       <div className="panel">
         <h3>Flasche {items.length + 1}</h3>
-        <div className="hint">Ziel: <b>{place}</b> · {preset.status === 'open' ? `offen, ${preset.fill} %` : 'geschlossen'}. Vorder- und Rückseite sind Pflicht, die Seite ist optional. Beim Barcode auf Schärfe achten.</div>
+        <div className="hint">Ziel: <b>{place}</b> · {preset.status === 'open' ? 'offen' : 'geschlossen'}. Vorder- und Rückseite sind Pflicht, ein weiteres Etikett ist optional. Beim Barcode auf Schärfe achten.</div>
 
         <div className="q-slots">
           {SLOT_LIST.map(([slot, label, req]) => (
@@ -669,6 +690,23 @@ export default function Schnell({ userId, bottles, cats, rooms, locations, looku
             </div>
           ))}
         </div>
+
+        {preset.status === 'open' && (
+          <div className="q-fillbox">
+            <div className="q-slot">
+              <button type="button" className={'q-shot' + (draftUrls[FILL_SLOT] ? ' has' : '')} onClick={() => inputs.current[FILL_SLOT]?.click()} disabled={busy}>
+                {draftUrls[FILL_SLOT] ? <img src={draftUrls[FILL_SLOT]} alt="" /> : <span>Füllstand (optional)</span>}
+              </button>
+              <small>Von der Seite, Pegel sichtbar</small>
+              <input ref={el => { inputs.current[FILL_SLOT] = el }} type="file" accept="image/*" capture="environment" hidden
+                onChange={e => { pick(FILL_SLOT, e.target.files?.[0]); e.target.value = '' }} />
+            </div>
+            <div className="fld"><span>Füllstand</span>
+              <FillSlider value={draftFill ?? preset.fill} onChange={setDraftFill} />
+              {draft[FILL_SLOT] && draftFill === null && <small className="hint">Der Regler ist noch nicht bewegt: Der Füllstand wird aus dem Foto geschätzt. Dein Wert gilt, sobald du ihn setzt.</small>}
+            </div>
+          </div>
+        )}
 
         {error && <div className="msg error">{error}</div>}
         {preset.status === 'closed' && (
@@ -749,15 +787,15 @@ export default function Schnell({ userId, bottles, cats, rooms, locations, looku
             <option value="open">Offen</option>
           </select>
         </label>
-        {preset.status === 'open' && (
-          <label className="fld"><span>Füllstand</span>
-            <select value={preset.fill} onChange={e => setPreset({ ...preset, fill: Number(e.target.value) })}>
-              {FILLS.map(v => <option key={v} value={v}>{v} %</option>)}
-            </select>
-          </label>
-        )}
       </div>
-      {preset.status === 'open' && <div className="hint">Der Füllstand gilt für alle Flaschen dieser Runde, in der Prüfliste kannst du ihn pro Flasche ändern.</div>}
+      {preset.status === 'open' && (
+        <>
+          <div className="fld"><span>Füllstand als Startwert</span>
+            <FillSlider value={preset.fill} onChange={v => setPreset({ ...preset, fill: v })} />
+          </div>
+          <div className="hint">Das ist der Startwert für die ganze Runde. Beim Fotografieren stellst du den Füllstand pro Flasche ein, oder die KI schätzt ihn aus dem Füllstandsfoto. In der Prüfliste lässt er sich ändern.</div>
+        </>
+      )}
 
       {error && <div className="msg error">{error}</div>}
       <button className="scan-btn" onClick={startCapture}>Los geht’s – Fotos aufnehmen</button>

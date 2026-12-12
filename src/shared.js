@@ -69,19 +69,24 @@ export async function decodeFromFile(file) {
 
 /* ---------- KI-Auswertung eines Etiketts ---------- */
 
-export async function runAnalyze(files, cats, lookups) {
+export async function runAnalyze(files, cats, lookups, fillFile = null) {
   const mains = cats.filter(c => !c.parent_id)
   const images = []
   for (const file of files) {
     const blob = await resizeCached(file, 1200, 0.8)
     images.push({ media_type: 'image/jpeg', data: await blobToBase64(blob) })
   }
+  // Optional: Füllstandsfoto (nur zur Schätzung des Pegels, nicht zum Lesen der Etiketten)
+  let fill_image = null
+  if (fillFile) {
+    try { fill_image = { media_type: 'image/jpeg', data: await blobToBase64(await resizeCached(fillFile, 1200, 0.8)) } } catch { fill_image = null }
+  }
   const taxonomy = {
     categories: Object.fromEntries(mains.map(c => [c.name, cats.filter(x => x.parent_id === c.id).map(x => x.name)])),
     countries: lookups.filter(l => l.kind === 'country').map(l => l.name),
     regions: [...new Set(lookups.filter(l => l.kind === 'region').map(l => l.name))],
   }
-  const { data, error: fnError } = await supabase.functions.invoke('analyze-label', { body: { images, taxonomy } })
+  const { data, error: fnError } = await supabase.functions.invoke('analyze-label', { body: fill_image ? { images, fill_image, taxonomy } : { images, taxonomy } })
   if (fnError) {
     let detail = fnError.message
     try { const j = await fnError.context.json(); if (j?.error) detail = j.error } catch { /* ignorieren */ }
@@ -155,6 +160,7 @@ export function aiToPrefill(r, cats, lookups) {
     if (sc) { data.sc_category = sc; filled.push('Smuggler\'s-Cove-Kategorie') }
   }
   if (r.notes) data.noteText = r.notes
+  if (typeof r.fill_percent === 'number' && Number.isFinite(r.fill_percent)) { data.fill_percent = Math.min(100, Math.max(5, Math.round(r.fill_percent / 5) * 5)); filled.push('Füllstand') }
   return { data, filled }
 }
 

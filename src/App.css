@@ -598,3 +598,16 @@ a.shown-item { text-decoration: none; }
 .buy-edit label { display: flex; flex-direction: column; gap: 2px; font-size: 0.85em; }
 .buy-edit-row { display: flex; gap: 8px; }
 .buy-edit-row label { flex: 1; }
+
+/* Füllstand-Regler (U39) */
+.fill-slider { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: 1px solid #3a2810; border-radius: 10px; background: #140c06; }
+.fill-slider.guess { border-color: #c8a020; background: #2a2208; }
+.fs-top { display: flex; align-items: baseline; gap: 10px; }
+.fs-val { font-size: 22px; color: #f0c96a; font-weight: 600; min-width: 70px; }
+.fs-guess { font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: #e0b830; }
+.fs-range { width: 100%; height: 34px; accent-color: #c8891a; }
+.fs-quick { display: flex; gap: 6px; flex-wrap: wrap; }
+.fs-quick button { flex: 1; min-width: 34px; padding: 8px 0; border-radius: 8px; border: 1px solid #5a4528; background: #1d140b; color: #c9b38a; font-family: inherit; font-size: 13px; }
+.fs-quick button.on { background: #6b4a12; color: #ffe9b0; border-color: #c8891a; }
+.q-fillbox { display: grid; grid-template-columns: 30% 1fr; gap: 10px; align-items: start; margin-top: 10px; }
+.q-fillbox .q-slot small { color: #c8a96a; }

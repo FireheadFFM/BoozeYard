@@ -10,6 +10,7 @@ import { splitEntry } from './split'
 import { makeMatcher, prepare } from './search'
 import { createDetector, pickCode, decodeFromFile, runAnalyze, ensureLookup, aiToPrefill, ensureRoom, ensureLocation, clearReorderFor, resizeCached, warmImage } from './shared'
 import Schnell from './Schnell'
+import FillSlider, { FILL_STEPS } from './FillSlider'
 import Tasting from './Tasting'
 import Chat from './Chat'
 import Einkauf from './Einkauf'
@@ -1270,7 +1271,7 @@ function BottleList({ bottles, cats, rooms, locations, thumbs, lastIn = {}, plac
                 <div className="fill-row">
                   <div className="fill-bar"><div className="fill-bar-inner" style={{ width: `${b.fill_percent}%` }} /></div>
                   <select className="fill-select" value={b.fill_percent} onChange={e => setFill(b, e.target.value)}>
-                    {[...new Set([100, 90, 75, 50, 25, 10, b.fill_percent])].sort((x, y) => y - x).map(v => <option key={v} value={v}>{v} %</option>)}
+                    {[...new Set([...FILL_STEPS, b.fill_percent])].sort((x, y) => y - x).map(v => <option key={v} value={v}>{v} %</option>)}
                   </select>
                 </div>
               )}
@@ -2175,9 +2176,9 @@ function BottleForm({ userId, bottle, prefill, cats, rooms, locations, lookups, 
         <input type="number" min={edit ? 0 : 1} placeholder="Anzahl" value={f.quantity} onChange={e => set('quantity', e.target.value)} />
       </div>
       {f.status === 'open' && (
-        <select value={f.fill_percent} onChange={e => set('fill_percent', e.target.value)}>
-          {[100, 90, 75, 50, 25, 10].map(v => <option key={v} value={v}>Füllstand {v} %</option>)}
-        </select>
+        <div className="fld"><span>Füllstand</span>
+          <FillSlider value={Number(f.fill_percent)} onChange={v => set('fill_percent', v)} />
+        </div>
       )}
 
       <select value={roomsValid || f.roomId === '__new' ? f.roomId : ''} onChange={e => setF(prev => ({ ...prev, roomId: e.target.value, locId: '' }))}>
