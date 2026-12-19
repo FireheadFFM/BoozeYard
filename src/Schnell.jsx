@@ -129,6 +129,7 @@ function cardFromItem(it, preset) {
     qty: preset.status === 'open' ? '1' : String(it.qty || 1),
     bstatus: preset.status,
     fill: fillOf(it, preset),
+    coll: !!preset.coll,
     include: true,
     mode: 'new',
     big: false,
@@ -149,6 +150,7 @@ export default function Schnell({ userId, bottles, cats, rooms, locations, looku
       newRoom: '', newLoc: '',
       status: lsGet('quick_status') === 'open' ? 'open' : 'closed',
       fill: Number(lsGet('quick_fill')) || 100,
+      coll: false,                                   // ganze Runde "gehört zur Sammlung" (wird bewusst nicht gemerkt)
     }
   })
   const [items, setItems] = useState([])
@@ -443,7 +445,9 @@ export default function Schnell({ userId, bottles, cats, rooms, locations, looku
           // Addiert wird nur zu einem geschlossenen Eintrag am selben Ort (Raum + Ort der Erfassung), sonst entsteht ein eigener Eintrag
           const target = c.mode === 'add' && c.bstatus === 'closed' ? findSame(c, bottles, roomId, locationId) : null
           if (target) {
-            const { error: e1 } = await supabase.from('bottles').update({ quantity: target.quantity + qty }).eq('id', target.id)
+            const upd = { quantity: target.quantity + qty }
+            if (c.coll && !target.is_collection) upd.is_collection = true
+            const { error: e1 } = await supabase.from('bottles').update(upd).eq('id', target.id)
             if (e1) throw e1
             await supabase.from('movements').insert({ bottle_id: target.id, type: 'adjustment', quantity: qty, notes: 'Erfassung' })
             await clearReorderFor(bottles, target)
@@ -481,7 +485,7 @@ export default function Schnell({ userId, bottles, cats, rooms, locations, looku
             status: c.bstatus,
             quantity: qty,
             fill_percent: c.bstatus === 'open' ? Number(c.fill) : (c.bstatus === 'empty' ? 0 : 100),
-            is_collection: !!known?.is_collection,
+            is_collection: !!c.coll || !!known?.is_collection,
             is_sample: false,
             is_us: !!known?.is_us,
             sc_category: c.sc_category || known?.sc_category || null,
@@ -577,6 +581,7 @@ export default function Schnell({ userId, bottles, cats, rooms, locations, looku
           const need = missing(c)
           const cands = candidatesFor(c, bottles)
           const same = findSame(c, bottles, preset.roomId, preset.locId)
+          const knownColl = !!findMatch(c, bottles)?.is_collection
           const placeOf = b => [rooms.find(r => r.id === b.room_id)?.name, locations.find(l => l.id === b.location_id)?.name].filter(Boolean).join(' › ') || 'ohne Ort'
           const mains = cats.filter(x => !x.parent_id)
           return (
@@ -622,6 +627,7 @@ export default function Schnell({ userId, bottles, cats, rooms, locations, looku
                     </label>
                     {c.bstatus !== 'open' && <label className="fld"><span>Barcode</span><input inputMode="numeric" value={c.barcode} onChange={e => setCard(c.cid, { barcode: e.target.value })} /></label>}
                   </div>
+                  <label className="check"><input type="checkbox" checked={c.coll || knownColl} disabled={knownColl} onChange={e => setCard(c.cid, { coll: e.target.checked })} /> Gehört zur Sammlung{knownColl ? ' (so schon im Bestand)' : ''}</label>
                   {c.bstatus === 'open' && (
                     <>
                       <div className="fld"><span>Füllstand</span>
@@ -788,6 +794,7 @@ export default function Schnell({ userId, bottles, cats, rooms, locations, looku
           </select>
         </label>
       </div>
+      <label className="check"><input type="checkbox" checked={!!preset.coll} onChange={e => setPreset({ ...preset, coll: e.target.checked })} /> Alle Flaschen dieser Runde gehören zur Sammlung</label>
       {preset.status === 'open' && (
         <>
           <div className="fld"><span>Füllstand als Startwert</span>

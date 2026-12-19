@@ -250,7 +250,7 @@ function Main({ userId, onLogout }) {
       setAliases(al.error ? [] : (al.data || []))   // vor setBottles, damit die Gruppierung sofort stimmt
       setBottles(b.data)
       setRooms(r.data)
-      setLocations(l.data)
+      setLocations([...l.data].sort((a, b) => a.name.localeCompare(b.name, 'de', { numeric: true }) || (a.id > b.id ? 1 : -1)))   // Kiste 2 vor Kiste 10
       setCats(c.data)
       setLookups(lv.data || [])
       setWishlist(wl.error ? [] : (wl.data || []))
